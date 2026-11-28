@@ -673,6 +673,76 @@ fn channel_refusals() {
 }
 
 #[test]
+fn env_requests() {
+    let opts = Options {
+        env: vec!["GIT_PROTOCOL".into()],
+        ..Options::default()
+    };
+    let mut p = Pair::new(copts(Kex::Curve25519, Cipher::Aes256Gcm), opts, 0);
+    p.login();
+    p.send(&msg::channel_open(100, 1 << 20, 32_768));
+    p.run();
+    p.take();
+    // A named variable: an event and success, with or without a reply.
+    p.send(&msg::env(0, "GIT_PROTOCOL", b"version=2", true));
+    p.send(&msg::env(0, "GIT_PROTOCOL", b"version=1", false));
+    // Unnamed, a near miss, too long: failure and no event.
+    p.send(&msg::env(0, "LANG", b"C", true));
+    p.send(&msg::env(0, "git_protocol", b"version=2", true));
+    p.send(&msg::env(0, "GIT_PROTOCOL", &[b'x'; 257], true));
+    p.send(&msg::env(0, "GIT_PROTOCOL", &[b'x'; 256], true));
+    p.run();
+    assert_eq!(
+        p.take(),
+        [
+            Msg::Success { ch: 100 },
+            Msg::Failure { ch: 100 },
+            Msg::Failure { ch: 100 },
+            Msg::Failure { ch: 100 },
+            Msg::Success { ch: 100 },
+        ]
+    );
+    // The engine keeps nothing of them: each step above restored the
+    // state, and the events reached the application once each.
+    let got: Vec<_> =
+        p.d.app
+            .env
+            .iter()
+            .map(|(c, k, v)| (*c, k.as_str(), v.len()))
+            .collect();
+    assert_eq!(
+        got,
+        [
+            (0, "GIT_PROTOCOL", 9),
+            (0, "GIT_PROTOCOL", 9),
+            (0, "GIT_PROTOCOL", 256)
+        ]
+    );
+    // After exec, env is refused.
+    p.d.app.env.truncate(1);
+    p.send(&msg::exec(0, b"printenv GIT_PROTOCOL", true));
+    p.send(&msg::env(0, "GIT_PROTOCOL", b"version=1", true));
+    p.run();
+    let got = p.take();
+    assert_eq!(got[0], Msg::Success { ch: 100 });
+    assert_eq!(got[1], Msg::Failure { ch: 100 });
+    assert_eq!(p.output(100, &got), (b"version=2\n".to_vec(), true));
+    assert_eq!(p.d.app.env.len(), 1);
+    // A service that names no variable refuses every env.
+    let mut p = Pair::new(
+        copts(Kex::Curve25519, Cipher::Aes256Gcm),
+        Options::default(),
+        0,
+    );
+    p.login();
+    p.send(&msg::channel_open(100, 1 << 20, 32_768));
+    p.send(&msg::env(0, "GIT_PROTOCOL", b"version=2", true));
+    p.run();
+    assert_eq!(p.take()[1..], [Msg::Failure { ch: 100 }]);
+    assert!(p.d.app.env.is_empty());
+}
+
+#[test]
 fn the_client_disconnects() {
     let mut p = Pair::new(
         copts(Kex::Curve25519, Cipher::Aes256Gcm),

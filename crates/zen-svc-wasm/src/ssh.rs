@@ -30,6 +30,8 @@ export interface SshOptions {
   kex?: string[];
   /** Ciphers, preferred first: `chacha20-poly1305@openssh.com`, `aes256-gcm@openssh.com`. */
   ciphers?: string[];
+  /** Environment variables an `env` request may set, matched exactly (default none; svc.md §7.2). */
+  env?: string[];
   /** The software name in `SSH-2.0-<software>` (default `zen`). */
   software?: string;
 }
@@ -58,6 +60,7 @@ export type SshEngineEvent =
   | { type: 'exec'; ch: number; command: Uint8Array }
   | { type: 'shell'; ch: number }
   | { type: 'subsystem'; ch: number; name: string }
+  | { type: 'env'; ch: number; name: string; value: Uint8Array }
   | { type: 'data'; ch: number }
   | { type: 'eof'; ch: number }
   | { type: 'close'; ch: number };
@@ -179,6 +182,11 @@ fn event_value(e: &Event) -> js_sys::Object {
         Event::Subsystem { ch, name } => {
             set(&o, "name", name.as_str());
             ("subsystem", Some(*ch))
+        }
+        Event::Env { ch, name, value } => {
+            set(&o, "name", name.as_str());
+            set(&o, "value", bytes(value));
+            ("env", Some(*ch))
         }
         Event::Data { ch } => ("data", Some(*ch)),
         Event::Eof { ch } => ("eof", Some(*ch)),
@@ -316,6 +324,9 @@ fn options(v: JsValue) -> Result<ssh::Options, JsValue> {
             .iter()
             .map(|n| Kex::from_name(n).ok_or_else(|| config_err(format!("kex: unknown {n}"))))
             .collect::<Result<_, _>>()?;
+    }
+    if let Some(env) = names("env")? {
+        o.env = env;
     }
     if let Some(cs) = names("ciphers")? {
         o.ciphers = cs

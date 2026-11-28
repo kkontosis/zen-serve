@@ -3,6 +3,7 @@ export { SVC_ABORT, SVC_CLOSE, SVC_FIN } from './flags.js';
 export { Input } from './input.js';
 export { type Layer, type RawStep, raw, type TlsInfo } from './layer.js';
 export { LineReader, type LineReaderOptions } from './lines.js';
+export { type ListenOptions, type LocalServer, listen } from './local.js';
 export {
   type Handler,
   type RawHandler,

@@ -47,6 +47,13 @@ export interface SshLayerOptions {
   kex?: string[];
   /** Ciphers, preferred first (default `chacha20-poly1305@openssh.com`, `aes256-gcm@openssh.com`). */
   ciphers?: string[];
+  /**
+   * Environment variables a channel's `env` request may set, matched
+   * exactly (default none). Each reaches the handler once, as an `env`
+   * event before the channel's `exec`, `shell` or `subsystem`; the engine
+   * keeps nothing of it (svc.md §7.2). Git's server names `GIT_PROTOCOL`.
+   */
+  env?: string[];
   /** Where @zen/svc-wasm's module is, if not in the default place. */
   wasm?: WasmSource;
 }
@@ -75,6 +82,13 @@ export type SshEvent =
   | { readonly type: 'exec'; readonly ch: number; readonly command: string }
   | { readonly type: 'shell'; readonly ch: number }
   | { readonly type: 'subsystem'; readonly ch: number; readonly name: string }
+  | {
+      readonly type: 'env';
+      readonly ch: number;
+      readonly name: string;
+      /** The value, as UTF-8 (at most 256 bytes). */
+      readonly value: string;
+    }
   | { readonly type: 'data'; readonly ch: number }
   | { readonly type: 'eof'; readonly ch: number }
   | { readonly type: 'close'; readonly ch: number };
@@ -126,6 +140,13 @@ export interface SshStep {
   channel(id: number): SshChannel | undefined;
   /** End the connection (DISCONNECT, "by application"). */
   disconnect(message?: string): void;
+  /**
+   * Be woken by `wake(key)` (`ServeHandle`'s or `LocalServer`'s) for these
+   * keys: the handler is then called even without new input, for example
+   * when a channel's command has output. They replace the keys of earlier
+   * steps, as `RawStep.wakeOn`'s do.
+   */
+  wakeOn(...keys: string[]): void;
 }
 
 /** Bytes a step keeps free for the engine's own messages (window adjusts, EOF, exit, CLOSE). */
@@ -158,6 +179,7 @@ export function ssh(opts: SshLayerOptions): Layer<SshStep> {
         ...(opts.rekeySecs === undefined ? {} : { rekeySecs: opts.rekeySecs }),
         ...(opts.kex ? { kex: opts.kex } : {}),
         ...(opts.ciphers ? { ciphers: opts.ciphers } : {}),
+        ...(opts.env ? { env: opts.env } : {}),
       });
       return new SshEngine(sw, config);
     },
@@ -202,6 +224,8 @@ function event(e: SW.SshEngineEvent): SshEvent | null {
       return null;
     case 'exec':
       return { type: 'exec', ch: e.ch, command: text.decode(e.command) };
+    case 'env':
+      return { type: 'env', ch: e.ch, name: e.name, value: text.decode(e.value) };
     default:
       return e;
   }
@@ -291,6 +315,7 @@ class SshLayerConn implements LayerConn<SshStep> {
           engineState: state,
           engineChanged: !this.same(state),
           again: !c.ended && s.again(),
+          ...(s.keys ? { wakeOn: s.keys } : {}),
         };
       },
       dispose: () => {
@@ -334,6 +359,7 @@ class Closed implements SshStep {
     return undefined;
   }
   disconnect(): void {}
+  wakeOn(): void {}
 }
 
 class Step implements SshStep {
@@ -353,6 +379,8 @@ class Step implements SshStep {
   private consumed = false;
   /** A write was cut short by the step's output, not by the client's window. */
   cut = false;
+  /** The keys of `wakeOn()`, if it was called. */
+  keys: string[] | undefined;
 
   constructor(
     readonly c: SW.SshConn,
@@ -418,6 +446,10 @@ class Step implements SshStep {
   disconnect(message = ''): void {
     this.live();
     this.send(this.c.disconnect(11, message));
+  }
+
+  wakeOn(...keys: string[]): void {
+    this.keys = keys;
   }
 
   /** @internal Before the state is taken: a question left unanswered is refused. */

@@ -183,6 +183,30 @@ fn shell_subsystem_and_exit_status() {
 }
 
 #[test]
+fn set_env_reaches_the_application() {
+    // git's ssh sends GIT_PROTOCOL with SendEnv; SetEnv sends the same
+    // request. A variable the service doesn't name is refused, and
+    // OpenSSH goes on without it.
+    let (t, key, public) = setup("env");
+    let opts = Options {
+        env: vec!["GIT_PROTOCOL".into()],
+        ..Options::default()
+    };
+    let (port, h) = serve_one(config(opts), App::new(vec![public]));
+    let r = ssh(
+        &t.0,
+        port,
+        &key,
+        &[KEX, "SetEnv=GIT_PROTOCOL=version=2 LANG=C"],
+        &["printenv GIT_PROTOCOL"],
+        b"",
+    );
+    h.join().unwrap();
+    assert_eq!(r.code, Some(0), "{r:?}");
+    assert_eq!(r.stdout, b"version=2\n");
+}
+
+#[test]
 fn small_steps_from_openssh() {
     // The engine is fed at most 7 bytes per step: every packet arrives in
     // pieces, and the state is restored between them.

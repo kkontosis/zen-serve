@@ -365,6 +365,16 @@ pub mod msg {
             .finish()
     }
 
+    pub fn env(ch: u32, name: &str, value: &[u8], want: bool) -> Vec<u8> {
+        Writer::new(98)
+            .u32(ch)
+            .string(b"env")
+            .bool(want)
+            .string(name.as_bytes())
+            .string(value)
+            .finish()
+    }
+
     pub fn request(ch: u32, name: &str, want: bool) -> Vec<u8> {
         Writer::new(98)
             .u32(ch)
