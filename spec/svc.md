@@ -247,7 +247,8 @@ The SSH engine (`engine: "ssh"`) is an SSH-2 server (RFC 4251–4254) in the han
 
 **Connection** (RFC 4254), after authentication:
 * Only `session` channels, at most 10 open at once; others are refused (`UNKNOWN_CHANNEL_TYPE`, or `RESOURCE_SHORTAGE` at the limit). Global requests get REQUEST_FAILURE when a reply is wanted, so no forwarding.
-* Each channel takes one `exec`, `shell` or `subsystem` request; the command or subsystem name reaches the application once, with the request, and the engine keeps only which request it was. A second one, and `pty-req`, `env`, `x11-req`, `auth-agent-req@openssh.com` or any other request, gets CHANNEL_FAILURE when a reply is wanted.
+* Each channel takes one `exec`, `shell` or `subsystem` request; the command or subsystem name reaches the application once, with the request, and the engine keeps only which request it was. A second one, and `pty-req`, `x11-req`, `auth-agent-req@openssh.com` or any other request, gets CHANNEL_FAILURE when a reply is wanted.
+* **`env`** (RFC 4254 §6.4): a service names the environment variables it accepts (the engine option `env`, none by default; git's server names `GIT_PROTOCOL`, git.md §8.1). An `env` request for a named variable (the name matched exactly), with a value of at most 256 bytes, on a channel that has had no `exec`, `shell` or `subsystem` yet, reaches the application once, as an event with the channel, the name and the value, and gets CHANNEL_SUCCESS when a reply is wanted. Any other `env` request gets CHANNEL_FAILURE when a reply is wanted, and no event. The engine keeps nothing of it in `engine_state`: the application keeps what it needs. OpenSSH sends `env` (from `SendEnv` and `SetEnv`) with want-reply false, before `exec`.
 * The application writes standard output, and standard error as extended data of type 1; it sends `exit-status`, EOF and CLOSE. A CLOSE from the client is answered with CLOSE, and what was queued for that channel is dropped. Extended data from the client is discarded.
 * Every channel is offered the window `window` (an engine option, default 98,304 bytes) and a maximum packet of 32,768 bytes; data beyond either ends the connection. The engine sends WINDOW_ADJUST once the application has consumed half the window. The channels' windows together, plus 64 KiB, should fit the service's `window` (§2), so that a client's data in flight and its key-exchange messages fit the relay's input at once: 10 × 98,304 + 65,536 is about 1 MiB, the window SSH services should use.
 
@@ -298,6 +299,14 @@ chan = { id: uint, peer: uint, peer_window: uint, peer_max: uint,
 ```
 * A state whose `v` the engine doesn't know, or whose fields have the wrong types or lengths or exceed the bounds above, is refused; the runtime then releases the connection with `close`. So is one whose `hk` names a host key the restoring handler's service doesn't hold, or that lacks `hk` while a negotiated key exchange or a session id is present.
 * Keys are in the state, so a rotation doesn't protect a live SSH session (§8); a handler can rekey it.
+
+### 7.3 A layer on a local socket
+
+A layer (raw, TLS, STARTTLS or SSH) can also serve a TCP listener of the application's own, with no relay and no service record: the server on a member's own machine (git.md §8.1) uses the same engines and the same handler code as a relayed service.
+* **The same steps and views.** Each accepted socket is one connection. The runtime runs the layer's steps as §3 does, on the bytes the socket delivered, and writes each step's output to the socket. The handler sees the same views, and its `wake` keys work as `serve()`'s.
+* **The state stays in memory.** The engine's state is kept between steps in the process, never sealed, stored or claimed: nothing is taken over, a step never runs twice, and a crash ends the connection, as any TCP server's.
+* **Made-up limits:** the runtime's `SvcInfo` gives a 16 MiB `window`, a 4 MiB `out_window`, no idle timeout, and a 60 s handshake timeout. An SSH channel's window is then `ssh()`'s default, (`window` − 64 KiB) / 10, about 1.6 MiB, so ten channels and a key exchange fit the input window, as §7.2 asks. Input is read from the socket only while the unacked input is below `window`, and output waits for the socket to drain once `out_window` is queued, so a slow peer holds back the handler rather than growing memory.
+* **No relay, no blindness:** the socket's bytes reach the process directly. It is for a server on the machine whose user it serves, bound to loopback by default.
 
 ## 8. Epochs and delegation
 

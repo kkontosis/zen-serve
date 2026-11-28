@@ -323,6 +323,16 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     2. Push, open the PR, and subscribe.
     3. Stop there: implementation starts on the user's next "go".
   * **Approved** (the user). This file copied to `docs/MILESTONE-10.md`; the plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the `spec:` commit (item 1 of "Step 10.5 in detail"), then the engine, the server, the tests and the docs.
+  * Committed 3150e5c and pushed. PR #89 is open and subscribed.
+    * **CI green on both runs of 3150e5c:** push 46191598123 and pull_request 46191618926.
+    * PR #89 is mergeable (clean).
+    * A safety-net check-in is set for 22:17 UTC (trig_01RP7xUX7nxriyHjsjMnS1yJ).
+    * This line reaches `docs/MILESTONE-10.md` with the next commit.
+  * The 22:17 check-in found nothing new (same head, mergeable, no comments). Check-ins have stopped, since the user hasn't written since the PR went up; the PR's subscription stays on.
+  * **Next, on the user's "go":**
+    1. Copy this file to `docs/MILESTONE-10.md`.
+    2. Write the `spec:` commit (item 1 of "Step 10.5 in detail").
+    3. Then the engine, the server, the tests and the docs.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
