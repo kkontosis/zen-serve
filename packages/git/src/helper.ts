@@ -1,13 +1,12 @@
 // git-remote-zen (spec/git.md §7): a remote helper with `connect`. Each
 // connect syncs the mirror and hands git to git's own service on it.
 import { readSync, writeSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import {
-  cleanEnv,
   git,
   lockMirror,
   mirrorPath,
   runService,
+  serviceEnv,
   settlePushed,
   syncRepo,
 } from './mirror.js';
@@ -55,11 +54,6 @@ function oldProtocol(): boolean {
   }
 }
 
-/** The `zen-git` bundle beside this one: the hook runs it. */
-function zenGitPath(): string {
-  return fileURLToPath(new URL('./zen-git.mjs', import.meta.url));
-}
-
 async function connect(u: RepoUrl, service: 'upload-pack' | 'receive-pack'): Promise<number> {
   const m = mirrorPath(u);
   const release = await lockMirror(m);
@@ -81,14 +75,11 @@ async function connect(u: RepoUrl, service: 'upload-pack' | 'receive-pack'): Pro
     // upload-pack reads without the lock (§6).
     if (service === 'upload-pack') unlock();
     out('\n');
-    const env: NodeJS.ProcessEnv = {
-      ...cleanEnv(),
-      ZEN_GIT_URL: u.url,
-      ZEN_GIT_MIRROR: m,
-      ZEN_GIT_NODE: process.execPath,
-      ZEN_GIT_HOOK: zenGitPath(),
-      ...(service === 'upload-pack' && !oldProtocol() ? { GIT_PROTOCOL: 'version=2' } : {}),
-    };
+    const env = serviceEnv(
+      u,
+      m,
+      service === 'upload-pack' && !oldProtocol() ? 'version=2' : undefined,
+    );
     const code = await runService(service, m, env);
     if (service === 'receive-pack') settlePushed(m);
     return code;

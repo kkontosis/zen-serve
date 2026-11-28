@@ -13,8 +13,9 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { bytes, type UnlockedFs } from '@zen/client';
-import { git } from './gitcmd.js';
+import { cleanEnv, git } from './gitcmd.js';
 import type { Opened } from './signin.js';
 import { downloadPack, PackGone, type RepoState, readState } from './store.js';
 import { GitError, type RepoUrl } from './url.js';
@@ -25,6 +26,51 @@ export { cleanEnv, git } from './gitcmd.js';
 export function mirrorPath(u: RepoUrl, env: NodeJS.ProcessEnv = process.env): string {
   const cache = env.XDG_CACHE_HOME || join(homedir(), '.cache');
   return join(cache, 'zen-git', encodeURIComponent(u.host), String(u.fs), `${u.repo}.git`);
+}
+
+/** The `RepoUrl` of a repo on `server` (an `https://` or `http://` origin), as `parseRepoUrl` gives it. */
+export function repoUrl(server: string, fs: number, repo: string): RepoUrl {
+  const u = new URL(server);
+  const host = u.host.toLowerCase();
+  const scheme = u.protocol === 'https:' ? 'zen' : 'zen+http';
+  return {
+    server: `${u.protocol}//${host}`,
+    host,
+    fs,
+    repo,
+    url: `${scheme}://${host}/${fs}/${repo}`,
+  };
+}
+
+/** The `zen-git` bundle beside this one: the hook runs it. */
+export function zenGitPath(): string {
+  return fileURLToPath(new URL('./zen-git.mjs', import.meta.url));
+}
+
+/** A client's `GIT_PROTOCOL` that may be passed on (git.md §8.1). */
+export const PROTOCOL = /^[a-z0-9=:.,]{1,64}$/;
+
+/**
+ * The environment of a git service on the mirror (§7): git's repository
+ * variables removed, and what the hook needs. `protocol` is the client's
+ * `GIT_PROTOCOL`, passed on when it is set and well-formed.
+ */
+export function serviceEnv(
+  u: RepoUrl,
+  m: string,
+  protocol?: string,
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env = cleanEnv(base);
+  delete env.GIT_PROTOCOL;
+  return {
+    ...env,
+    ZEN_GIT_URL: u.url,
+    ZEN_GIT_MIRROR: m,
+    ZEN_GIT_NODE: process.execPath,
+    ZEN_GIT_HOOK: zenGitPath(),
+    ...(protocol && PROTOCOL.test(protocol) ? { GIT_PROTOCOL: protocol } : {}),
+  };
 }
 
 /** The hook script: it runs `zen-git hook` only under the helper (§7). */

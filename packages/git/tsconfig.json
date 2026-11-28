@@ -6,7 +6,8 @@
     "paths": {
       "@zen/client": ["../client/src/index.ts"],
       "@zen/client/node": ["../client/src/node.ts"],
-      "@zen/db": ["../db/src/index.ts"]
+      "@zen/db": ["../db/src/index.ts"],
+      "@zen/svc": ["../svc/src/index.ts"]
     }
   },
   "include": ["src", "test"]

@@ -12,20 +12,26 @@
 //   zen-git repack zen://<host>/<fs>/<repo>    one roll-up now
 //   zen-git publish zen://<host>/<fs>/<repo> <dir>
 //                                              write <dir>/<repo>.git for dumb HTTP
+//   zen-git serve zen://<host> [--ssh ADDR:PORT] [--http ADDR:PORT] [--allow-host NAME]...
+//                                              the local server (§8.1)
+//   zen-git token [--url http://127.0.0.1:PORT]
+//                                              a token for the local server's HTTP
 //   zen-git hook                               (the mirror's pre-receive hook)
 //
 // The vault is $ZEN_GIT_VAULT, else $XDG_CONFIG_HOME/zen-git/vault.
 // Secrets never come from the command line: a device key file's path does.
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { bytes, connect, zw } from '@zen/client';
 import { hook } from './hook.js';
 import { main } from './main.js';
 import { publish } from './publish.js';
+import { listening, newToken, parseAddr, serve, serveDir } from './serve.js';
 import { setupGrants } from './setup.js';
 import { openVault, signIn } from './signin.js';
 import { repack, setHead } from './store.js';
-import { GitError, parseFsUrl, parseRepoUrl } from './url.js';
+import { GitError, parseFsUrl, parseRepoUrl, parseServerUrl } from './url.js';
 import { runWorker } from './worker.js';
 
 const HELP = `usage:
@@ -36,6 +42,8 @@ const HELP = `usage:
   zen-git worker zen://<host>/<fs> [--grace 24h] [--publish <repo>=<dir>]...
   zen-git repack zen://<host>/<fs>/<repo>
   zen-git publish zen://<host>/<fs>/<repo> <dir>
+  zen-git serve zen://<host> [--ssh ADDR:PORT|off] [--http ADDR:PORT|off] [--allow-host NAME]...
+  zen-git token [--url http://127.0.0.1:PORT]
 the vault: $ZEN_GIT_VAULT, else $XDG_CONFIG_HOME/zen-git/vault`;
 
 interface DeviceFile {
@@ -184,6 +192,48 @@ async function publishCmd(args: string[]): Promise<number> {
   return 0;
 }
 
+async function serveCmd(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      ssh: { type: 'string' },
+      http: { type: 'string' },
+      'allow-host': { type: 'string', multiple: true },
+    },
+  });
+  const u = parseServerUrl(positionals[0] ?? '');
+  const s = await serve({
+    server: u.server,
+    ssh: parseAddr(values.ssh ?? '127.0.0.1:2422'),
+    http: parseAddr(values.http ?? '127.0.0.1:2480'),
+    allowHosts: values['allow-host'] ?? [],
+  });
+  process.stdout.write(listening(s));
+  await new Promise<void>((r) => {
+    for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => r());
+  });
+  await s.stop();
+  return 0;
+}
+
+async function token(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { url: { type: 'string' } } });
+  const t = newToken(serveDir());
+  if (values.url) {
+    const u = new URL(values.url);
+    if (u.protocol !== 'http:')
+      throw new GitError(`--url ${values.url}: expected http://127.0.0.1:PORT`);
+    // git's credential helpers keep it (§8.1); none configured, it is only printed.
+    execFileSync('git', ['credential', 'approve'], {
+      input: `protocol=http\nhost=${u.host}\nusername=zen\npassword=${t}\n\n`,
+      stdio: ['pipe', 'inherit', 'inherit'],
+    });
+  }
+  process.stdout.write(`${t}\n`);
+  return 0;
+}
+
 main(async (argv) => {
   const [cmd, ...rest] = argv;
   if (cmd === 'login') return login(rest);
@@ -192,6 +242,8 @@ main(async (argv) => {
   if (cmd === 'worker') return worker(rest);
   if (cmd === 'repack') return repackCmd(rest);
   if (cmd === 'publish') return publishCmd(rest);
+  if (cmd === 'serve') return serveCmd(rest);
+  if (cmd === 'token') return token(rest);
   if (cmd === 'hook') return hook();
   process.stderr.write(`${HELP}\n`);
   return cmd === '--help' || cmd === '-h' ? 0 : 2;
