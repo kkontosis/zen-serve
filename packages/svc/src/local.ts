@@ -28,6 +28,8 @@ export interface ListenOptions<S> {
   handshakeSecs?: number;
   /** A handler's throw, or a layer's error: the connection is closed after it. */
   onError?: (e: unknown, conn: Uint8Array) => void;
+  /** A connection ended (either side, or `close()`): what the handler keeps for it can go. */
+  onClose?: (conn: Uint8Array) => void;
 }
 
 /** A running `listen()`. */
@@ -38,6 +40,8 @@ export interface LocalServer {
   wake(key: string): void;
   /** Open connections. */
   readonly connections: number;
+  /** Stop accepting connections; the open ones go on. */
+  unlisten(): Promise<void>;
   /** Stop listening and end every connection. */
   close(): Promise<void>;
 }
@@ -80,6 +84,11 @@ export async function listen<S>(opts: ListenOptions<S>): Promise<LocalServer> {
   const a = server.address();
   const port = typeof a === 'object' && a ? a.port : 0;
   let closing: Promise<void> | undefined;
+  let unlistening: Promise<void> | undefined;
+  const unlisten = () => {
+    unlistening ??= new Promise<void>((r) => server.close(() => r()));
+    return unlistening;
+  };
   return {
     address: { host, port },
     get connections() {
@@ -88,9 +97,10 @@ export async function listen<S>(opts: ListenOptions<S>): Promise<LocalServer> {
     wake(key: string) {
       for (const c of conns) c.wake(key);
     },
+    unlisten,
     close() {
       closing ??= (async () => {
-        const done = new Promise<void>((r) => server.close(() => r()));
+        const done = unlisten();
         for (const c of [...conns]) c.stop();
         await done;
         // A step in progress finishes before the engine goes.
@@ -222,6 +232,11 @@ class LocalConn<S> {
     this.ended = true;
     clearTimeout(this.timer);
     this.forget();
+    try {
+      this.opts.onClose?.(this.id);
+    } catch (e) {
+      this.opts.onError?.(e, this.id);
+    }
     if (flush) {
       this.sock.end();
       setTimeout(() => this.sock.destroy(), 10_000).unref();

@@ -22,4 +22,4 @@ export {
 } from './ssh.js';
 export { decodeState, type EngineState, encodeState } from './state.js';
 export { starttls, type TlsLayerOptions, tls } from './tls.js';
-export { loadSvcWasm, type WasmSource } from './wasm.js';
+export { loadSvcWasm, type SvcWasm, type WasmSource } from './wasm.js';
