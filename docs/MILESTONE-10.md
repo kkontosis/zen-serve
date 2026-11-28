@@ -333,6 +333,69 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     1. Copy this file to `docs/MILESTONE-10.md`.
     2. Write the `spec:` commit (item 1 of "Step 10.5 in detail").
     3. Then the engine, the server, the tests and the docs.
+  * **Go** (the user, after compacting). This file copied to `docs/MILESTONE-10.md`.
+  * **`spec:` 9b5da4c.**
+    * svc.md §7.2: the `env` request, for named variables only.
+    * svc.md §7.3: a layer on a local socket.
+    * git.md §1, §6, §8.1, §11 and §12, and TD-GIT-SCOPE.
+    * **Changes from the plan:**
+      * **§7.3, not §7.4:** svc.md had no §7.3.
+      * **The input window is 16 MiB, not 4 MiB.** An SSH channel's window is then `ssh()`'s default, (window − 64 KiB) / 10, about 1.6 MiB. So ten channels and a key exchange fit the input, as §7.2 asks, where an 8 MiB channel window wouldn't.
+      * **The server shares the helper's mirrors** (`$XDG_CACHE_HOME/zen-git/<host>/<fs>/<repo>.git`) rather than keeping its own. The lock serializes them, a clone through either reuses the other's packs, and `GIT_PROJECT_ROOT` is the host's directory.
+  * **`svc:` 792fba8 and ab6fc33.**
+    * The engine: `Options.env`, `Event::Env`, an `env` arm in `on_request`, and the test client's `msg::env`.
+    * The wasm binding: the `env` option and the `env` event.
+    * `@zen/svc`: `SshLayerOptions.env`, the `env` event (its value as UTF-8), and `SshStep.wakeOn`, which `ssh()` lacked.
+    * `local.ts`'s `listen()`, with `onClose`, `unlisten()`, `wake()` and `close()`. The input is paused past `window`, and a step waits for `drain` past `out_window`.
+    * **Added beyond the plan:**
+      * **`SshStep.wakeOn`:** without it, nothing could wake an SSH handler. It works under `serve()` too, which 10.6 needs.
+      * **`onClose`:** a handler learns when a connection ends, so the git server can kill its children.
+      * **`unlisten()`:** SIGTERM stops accepting while pushes finish.
+  * **`git:` 4c9ba9a.**
+    * `mirror.ts`: `serviceEnv`, `repoUrl`, `zenGitPath` and `PROTOCOL`, shared with the helper.
+    * `sessions.ts`: one sign-in per fs, closed when idle, reopened once.
+    * `serve-ssh.ts`: `gitSsh`, `GitChannel`, `parseCommand` and `parsePath`.
+    * `serve-http.ts`: the `Host` check, the token check, the path rule, the lock flow, and the CGI.
+    * `serve.ts`: the host keys, `serve()`, `newToken`, and the 30 s grace for pushes.
+    * `cli.ts`: `serve` and `token`.
+    * The build aliases `@zen/svc` and leaves `@zen/svc-wasm` external.
+  * **Tests:**
+    * Rust: `env_requests` (`tests/ssh.rs`) and `set_env_reaches_the_application` (`tests/openssh.rs`, OpenSSH 9.6 with `SetEnv`).
+    * `packages/svc/test/local.test.ts`, 3 tests: a raw echo with half-close; ssh() with OpenSSH exec, `env`, a refused key and a 50 MiB `cat` checked by SHA-256 (33 MiB/s); `wake` and `close`.
+    * `packages/git/test/serve.test.ts`, 9 tests, all passing on their first run with git 2.43:
+      * SSH: create (sha1), clone, fetch, git-remote-zen both ways, tags, fsck
+      * protocol v2 and the scp form
+      * a refused key, then the same key added at runtime
+      * a shell, another command, `..`, an unknown fs and a missing repo refused
+      * an SSH push racing a helper push: exactly one wins
+      * HTTP: a token through `credential.helper store`, clone, push and fetch, v2, a new repo as sha1
+      * 401, 421 and `--allow-host`, and 404 for a bad path
+      * a server running as carol refuses her push
+      * memory
+  * **The cost check (this repo's history, 612 commits, a 4.1 MB pack, two runs):**
+    * SSH clone 0.56–0.57 s against HTTP's 0.36–0.46 s: **1.2–1.6×, under the plan's 2×**, so the SSH layer keeps restoring the engine per step.
+    * SSH push 1.5–1.6 s.
+    * The server idles at 77 MB and peaks at 124–130 MB.
+    * STATS §5.8 has the table.
+  * **Negative controls,** each run once and restored (the sources compared clean), each failing its test:
+    1. the `Host` check removed: the 421 test
+    2. any token accepted: the 401 test
+    3. no sync before `upload-pack`: the SSH fetch of a helper push
+    4. `GIT_PROTOCOL` not passed: the v2 test
+    5. every key accepted: the refused-key test
+    6. the engine accepting an unnamed `env`: `env_requests`
+  * **Verified here:**
+    * fmt; clippy `-D warnings` on zen-svc (default and `--all-features`) and zen-svc-wasm (host, `--all-features`, wasm32)
+    * `cargo test -p zen-svc` 3× green
+    * `scripts/build-wasm.sh`; `npm run check`
+    * `npx vitest run packages/svc packages/git apps/echo` 3× green (120 passed, 4 skipped each time)
+  * **`docs:`:**
+    * GIT.md's new §6, the local server: its files, keys, `~/.ssh/config`, tokens, the `Host` check, containers, new repos, rights, trust, and the systemd and launchd units. §7–§9 renumbered, with costs and troubleshooting.
+    * CLIENT.md: `env`, `wakeOn` and `listen()`. SVC.md: the same two, in short.
+    * STATS §5.8, the local server. OPS §9: `REMOTE_USER` and `HTTP_CONTENT_ENCODING`, `SendEnv` and the scp form's port.
+    * The README rows, and this log.
+    * The checkout here was unshallowed (`git fetch --unshallow`) for the bench.
+  * Next: push, and confirm CI green on both runs (git 2.56.1 and OpenSSH 9.6 there).
 
 ## Steps (one PR each; each planned in detail before it starts)
 

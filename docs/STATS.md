@@ -355,6 +355,22 @@ Four runs:
 * **The first repack stalled** in about half the runs: the live packs grew to 1,600–1,984, one repack then took 50–98 s, and the worker peaked at up to 600 MB. Every writer of the authenticated `git` database conflicts with every other on its NsRoot (zendb.md §14.5), and that repack marked every rolled-up row in one commit, reading each row with a request of its own. A repack behind by hundreds of packs never landed between pushes, and zen-db's consumer reran it on each conflict without reporting it. A repack is now a few short commits (git.md §9), and the four runs above never fell behind. One logged a single conflict, retried at once.
 * **Geometric roll-ups cost little:** each repack rewrites about the bytes pushed since the last one, so the live packs stay near the size of one full repack.
 
+**The local server** (milestone 10 step 5: `packages/git/test/serve.test.ts`'s memory test, with `ZEN_GIT_BENCH_REPO` as above). One `zen-git serve` process serves alice. Its peak RSS is read from `/proc/<pid>/status` (`VmHWM`, reset before each command through `clear_refs`). Two runs on this repository's history (612 commits, one 4.1 MB pack):
+
+| | Time | The server's peak RSS |
+|---|---|---|
+| Idle, before its first session | | 77 MB |
+| **SSH push** (a new repo: `receive-pack`, the hook's own process) | 1.5–1.6 s | 124–129 MB |
+| **SSH clone** into an empty directory (the mirror synced already) | 0.56–0.57 s | 124–129 MB |
+| **HTTP clone**, the same | 0.36–0.46 s | 125–130 MB |
+| `git-remote-zen` clone into another member's empty cache (for comparison) | 0.93 s | |
+| A small HTTP push (a new repo, one commit) | 0.42–0.44 s | 125–130 MB |
+
+* **SSH costs 1.2–1.6× HTTP** on a clone: the engine runs in wasm and is restored from its state at each step (svc.md §7.3). The plan's threshold for keeping a live engine per connection instead was 2×, so it isn't.
+* **`listen()` alone** (`packages/svc/test/local.test.ts`): a 50 MiB `cat` over OpenSSH 9.6 runs at about 33 MiB/s, both directions through the engine.
+* **The server's memory is Node with both wasm modules** (the client's and the SSH engine's) and one signed-in session per fs; serving a clone adds a few MB, since git's own processes do the packing.
+* The synthetic test on every build (300 commits, a 134 KB pack): SSH push 0.6 s, SSH clone 0.23 s, HTTP clone 0.10 s, idle 113 MB with its sessions open.
+
 ## 6. Integrity: what it costs
 
 Integrity (docs/INTEGRITY.md) costs signatures, round trips and bytes. Where each is measured:

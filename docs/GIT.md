@@ -2,7 +2,7 @@
 
 Git repositories kept in an encrypted fs, reached by stock git through a remote helper: `git clone zen://<host>/<fs>/<repo>`. The server stores packs and refs sealed, and never sees names, refs, oids or contents. The design is [spec/git.md](../spec/git.md). Milestone 10 builds it ([MILESTONE-10.md](MILESTONE-10.md)).
 
-This page covers `git-remote-zen` (step 10.3), and the repack worker and the public mirror (step 10.4). The local server (`zen-git serve`) and the relayed service come in later steps.
+This page covers `git-remote-zen` (step 10.3), the repack worker and the public mirror (step 10.4), and the local server `zen-git serve` (step 10.5), which serves the same repos to stock git over SSH and HTTP on the machine. The relayed service comes in a later step.
 
 ## 1. Setting up
 
@@ -102,15 +102,79 @@ git clone https://<host>/unencrypted/<path>/<repo>.git
 * **It is plaintext and public:** the whole history, every ref and its name. Publish only what is meant to be public.
 * **Read only,** with no shallow or partial clones (dumb HTTP has none). Each publish writes one full pack, so a fetch from the copy downloads the whole pack again.
 
-## 6. Costs
+## 6. The local server: `zen-git serve`
+
+For tools that can't run a remote helper (IDEs, containers, scripts with their own git), one process serves every repo of every fs the vault's device can open, over SSH and smart HTTP, on loopback (git.md §8.1):
+
+```
+zen-git serve zen://<host>                       # ssh 127.0.0.1:2422, http 127.0.0.1:2480
+git clone ssh://git@127.0.0.1:2422/<fs>/<repo>.git
+git clone http://127.0.0.1:2480/<fs>/<repo>.git
+```
+
+* **What it is:** the helper's mirrors and hook (§3), behind a server. A push through it is the same zen transaction, and a clone through `git-remote-zen` on the same machine shares its mirrors.
+* **Options:** `--ssh ADDR:PORT` and `--http ADDR:PORT` (`off` turns one off; port 0 picks a free port), and `--allow-host NAME` for HTTP's `Host` check. It prints `ssh …` and `http …` once it listens. SIGINT or SIGTERM lets pushes in flight finish (up to 30 s), then stops.
+* **Its files,** in `~/.config/zen-git/serve/` (`$XDG_CONFIG_HOME`), mode 0600:
+  * `ssh_host_mldsa44-ed25519_key` and `ssh_host_ed25519_key`, made on first start, each with its `.pub`.
+  * `authorized_keys`, which you write (below).
+  * `tokens`, the HTTP tokens' hashes.
+* **SSH keys:** put your public keys in `authorized_keys`, in OpenSSH's format:
+  ```
+  cat ~/.ssh/id_ed25519.pub >> ~/.config/zen-git/serve/authorized_keys
+  ```
+  It is read at each login, so a key added while the server runs works at once. Without the file every key is refused (the server says where it goes). Ed25519, RSA and `ssh-mldsa44-ed25519` keys work; the user name is ignored.
+* **Host keys:** the server holds the post-quantum hybrid and an Ed25519 key, and offers both. OpenSSH before 10.6 takes the Ed25519 one; 10.6 and later take the hybrid when `known_hosts` lists only its line. To trust it before the first connection:
+  ```
+  echo "[127.0.0.1]:2422 $(cat ~/.config/zen-git/serve/ssh_host_ed25519_key.pub)" >> ~/.ssh/known_hosts
+  ```
+* **`~/.ssh/config`,** so URLs can be short (`git clone zen-local:1/<repo>`):
+  ```
+  Host zen-local
+    HostName 127.0.0.1
+    Port 2422
+    User git
+  ```
+  Git's own SSH sends `GIT_PROTOCOL`, so clones and fetches speak protocol v2.
+* **HTTP tokens:** `zen-git token --url http://127.0.0.1:2480` makes a token, keeps its hash in `tokens`, and hands it to git's credential helper. With `credential.helper` set (`store`, `osxkeychain`, `manager`, `libsecret`), git then fetches and pushes without asking. Without `--url` it only prints the token, for a client configured by hand (any user name, the token as the password).
+* **The `Host` check:** HTTP answers only requests for `localhost`, `127.0.0.1` or `[::1]` (421 otherwise), so a web page can't reach it through DNS rebinding. Add other names with `--allow-host`.
+* **Containers:** with `--network host`, a container reaches `127.0.0.1` as the machine does. Otherwise, start the server on the bridge's address (`--http 172.17.0.1:2480`, `--allow-host host.docker.internal`), and know that every container on that bridge can then try tokens and keys.
+* **New repos** pushed through the server are sha1. A sha256 repo is created by a first push through `git-remote-zen` (`git init --object-format=sha256`), and is then served either way.
+* **Rights** are the device's: with fs `read` only, the server serves clones and refuses pushes.
+* **Trust:** anything on the machine that reaches the ports with a listed key or a token can read every repo the device can, and push where it may write. The mirrors are plaintext on disk, as the helper's are: use disk encryption.
+* **A systemd user unit:**
+  ```
+  # ~/.config/systemd/user/zen-git-serve.service
+  [Service]
+  ExecStart=/usr/bin/env zen-git serve zen://zen.example.com
+  Restart=on-failure
+  [Install]
+  WantedBy=default.target
+  ```
+  `systemctl --user enable --now zen-git-serve`.
+* **A launchd agent** (macOS), `~/Library/LaunchAgents/com.example.zen-git-serve.plist`:
+  ```xml
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0"><dict>
+    <key>Label</key><string>com.example.zen-git-serve</string>
+    <key>ProgramArguments</key>
+    <array><string>/usr/local/bin/zen-git</string><string>serve</string><string>zen://zen.example.com</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+  </dict></plist>
+  ```
+  `launchctl load ~/Library/LaunchAgents/com.example.zen-git-serve.plist`.
+
+## 7. Costs
 
 These are measured in [STATS.md](STATS.md) §5.8.
 * Each git command that reaches zen starts the helper (Node with the client's wasm, about 90–120 MB peak).
 * A push also starts the hook, a second process of the same size. Its sign-in resumes the vault's session, so the server signs no new challenge.
 * This repository's history (584 commits, 3.5 MB packed) pushes in about 1.8 s and clones in about 1.1 s. A plain `git clone` of it from a local bare repo takes 0.33 s.
+* **The local server** idles at about 75 MB, and peaks at about 130 MB serving this repository's history. Over SSH a clone takes 1.2 to 1.6 times its HTTP clone (the SSH engine runs in wasm, restored at each step).
 * **The worker** keeps up with a push every 100 ms: about one repack per 16 pushes, each under a second or so, at 190–230 MiB peak. The live packs stay within 1.15× of one full `git repack -a -d`.
 
-## 7. Not supported
+## 8. Not supported
 
 These are git.md §12 and TECH_DEBT TD-GIT-SCOPE:
 * push options (`git push -o`) and signed pushes (`--signed`): git refuses them with a clear message
@@ -120,12 +184,14 @@ These are git.md §12 and TECH_DEBT TD-GIT-SCOPE:
 
 **One case to know about:** a member with fs `read` only can't create the `git` database. Their clone of an fs where nobody has pushed yet fails until a writer's first push.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 * **`zen: no device in the vault …`:** run `zen-git login`, or point `ZEN_GIT_VAULT` at the vault.
 * **`zen: fs N: this device can't unlock it`:** an admin adds the device's keyslot (§1.1).
 * **`zen: push refused: fetch first`:** someone pushed first. Fetch, then merge or rebase, and push again.
 * **`zen: push refused: forbidden …`:** the fs has no `write` for this member, or `zen-git setup` hasn't been run for the topic.
 * **`zen: pack … has gone (repacked)`:** a sync listed packs that a repack's gc then deleted, twice in a row. Run the command again.
+* **`Permission denied (publickey)` from the local server:** the key isn't in `~/.config/zen-git/serve/authorized_keys` (§6).
+* **HTTP 401 from the local server:** no token was given, or it isn't in `tokens`: run `zen-git token --url …` again. **421:** the URL's host isn't `localhost`, `127.0.0.1` or a name given with `--allow-host`.
 * **The live packs keep growing:** no worker runs for the fs (§4), or its member lacks the scheduler's grant (run `zen-git setup` again).
 * **`ZEN_GIT_DEBUG=1`** prints the stack of an unexpected error. For the worker it also logs each failed repack attempt and each retried commit.

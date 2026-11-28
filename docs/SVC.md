@@ -79,6 +79,8 @@ const h = serve(db, {
   * `tls({cert, key})`: TLS 1.3 and 1.2, terminated in the handler. The handler sees plaintext through the same `RawStep`.
   * `starttls(…)`: plain first, then TLS after `c.startTls()`, as SMTP's STARTTLS.
   * `ssh({hostKey})`: an SSH server, post-quantum by default for clients from OpenSSH 9.0 on (the key exchanges `mlkem768x25519-sha256` and `sntrup761x25519-sha512`), with an Ed25519 host key, the hybrid `ssh-mldsa44-ed25519`, or both. The handler sees authentication questions and channels (`SshStep`).
+* **On a local socket.** `listen()` runs the same layer and handler on a TCP listener of the app's own, with no relay: the state stays in memory and nothing is taken over (svc.md §7.3; CLIENT.md). `zen-git serve` serves its SSH this way.
+* **SSH environment variables.** `ssh({env: […]})` names the variables an `env` request may set; each reaches the handler once as an `env` event, before the channel's `exec` (svc.md §7.2). Git's server names `GIT_PROTOCOL`.
 * **Waking.** A handler runs when input arrives. To speak without input (IMAP IDLE telling a client of new mail), a step registers keys with `c.wakeOn(key)`, and the app calls `h.wake(key)` when something changes. An idle connection costs no steps.
 * **Where it runs.** In a Node worker (`signInWorker`, as the apps' `workers/`) or in a browser tab: of a browser's tabs, the one that owns the database serves. Run two or more handlers for a service: they share its connections, and each is the other's successor.
 * **Errors.** A handler that throws closes its connection and calls `onError`. A conflict re-runs the handler, so it must not have effects outside `tx`.

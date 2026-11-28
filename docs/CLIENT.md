@@ -452,10 +452,35 @@ const h = serve(db, {
   * **Both:** `hostKey: [ed25519Pem, hybridPem]`. The engine offers the hybrid first, each client takes its own first choice, and rekeys keep the first exchange's. OpenSSH 10.6 lists the hybrid last by default, so it takes Ed25519 unless its `known_hosts` holds only the hybrid's line for the host, or it is told `HostKeyAlgorithms=ssh-mldsa44-ed25519`. Hand out the hybrid's line (`sshHostKeyLine(pem)`) to users of 10.6 and later, and the Ed25519 one to the others.
 * **The key exchange** is post-quantum by default: OpenSSH 9.9 and later get `mlkem768x25519-sha256`, 9.0 to 9.8 (Ubuntu 24.04's 9.6 among them) `sntrup761x25519-sha512`, and older clients `curve25519-sha256`. `kex` narrows or reorders them, by any of their names.
 * **Events and channels.** `c.events` holds this step's `open`, `exec` (with `command`), `shell`, `subsystem` (with `name`), `data`, `eof` and `close`. A command comes only once, in its event, so keep it in `c.state` with whatever else a channel needs. `ch.data` is what the client sent and the handler hasn't acked; `ch.ack(n)` consumes it, which opens the client's window. `ch.write()` and `ch.stderr()` return how much they took: what the client's window takes, what fits the engine's 16 KiB queue, and what fits the step's output. Keep the rest (a `cat` simply doesn't ack it). `ch.exit(code)`, `ch.end()` and `ch.close()` follow what is queued. `c.disconnect()` ends the connection.
+* **Environment variables.** `ssh({env: ['GIT_PROTOCOL']})` names the variables a channel's `env` request may set (none by default). Each reaches the handler once, as an `env` event (`e.ch`, `e.name`, `e.value`) before the channel's `exec`; keep it in `c.state` if it matters later. Other variables, values over 256 bytes, and `env` after `exec` are refused. OpenSSH sends them from `SendEnv` and `SetEnv`; git's ssh sends `GIT_PROTOCOL` for protocol v2.
+* **Waking.** `c.wakeOn(key)` registers keys as `RawStep.wakeOn` does, so `h.wake(key)` runs the handler without input: for a channel whose command produced output elsewhere.
 * **When the handler runs.** On every step, since a window adjust carries no event but lets a writer go on. A step whose writes were cut short by `out_window`, or that acked data while the engine held input back, runs again at once. Once the engine has ended (the client disconnected, or a protocol error, sent as DISCONNECT and reported through `onError`), the connection is closed without the handler.
 * **The window.** Each channel is offered `window` bytes, by default (the service's `window` − 64 KiB) / 10, so that 10 channels' data in flight and a key exchange fit the relay's input window (svc.md §7.2). SSH services should set `window = 1048576` in their `[[service]]` table.
 * **What a takeover keeps:** everything, from the first step. The engine state (the version lines, both KEXINITs during a key exchange, keys and sequence numbers, the login in progress, the channels with their windows and buffers) is sealed with every step, so a successor continues the session mid-transfer, mid-rekey or mid-key-exchange; a question pending at a takeover is asked again.
 * **Not supported** (TD-SVC-SSH-SCOPE): passwords and keyboard-interactive logins, a PTY, port and agent forwarding, ECDSA and security-key user keys.
+
+### A layer on a local socket: `listen()`
+
+`listen()` runs a layer and a handler on a TCP listener of the application's own, with no relay and no service (svc.md §7.3): the same steps and views as `serve()`, with the engine's state kept in memory. It is for a server on the user's own machine, such as `zen-git serve` (GIT.md §6), and lets the same handler code serve both ways.
+
+```ts
+import { listen, ssh } from '@zen/svc';
+
+const srv = await listen({
+  layer: ssh({ hostKey: [hybridPem, ed25519Pem], env: ['GIT_PROTOCOL'] }),
+  handler: (c) => { /* an SshStep, as under serve(), without a transaction */ },
+  onClose: (conn) => { /* free what the handler kept for this connection */ },
+  host: '127.0.0.1',                       // the default
+  port: 0,                                 // a free port: srv.address.port
+});
+srv.wake(key);                             // as ServeHandle.wake
+await srv.unlisten();                      // stop accepting; open connections go on
+await srv.close();                         // end them all
+```
+
+* **Nothing is sealed or taken over:** a step runs once, and a crash ends the connection as any TCP server's would.
+* **Limits:** a 16 MiB input `window` (the socket is paused past it), a 4 MiB `out_window` per step (the next step waits for the socket to drain past it), no idle timeout, and a 60 s handshake timeout. An SSH channel's window is then about 1.6 MiB (`ssh()`'s default).
+* **Cost:** the SSH engine is restored from its state at each step, as under `serve()`. A 50 MiB `cat` over OpenSSH runs at about 33 MiB/s here (STATS §5.8).
 
 ### Members as clients: `tcp-auth` and `zen-connect`
 
