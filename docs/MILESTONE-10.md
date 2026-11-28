@@ -301,6 +301,28 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
   * **CI:** the `client` job of 497f387 failed in `apps/echo/e2e/echo.spec.ts`: a port that `freePort()` picked was taken before the server bound it (two Playwright workers). Not this PR's code; one re-run passed; a proposed harness patch is in a PR comment, for its own PR. CI on c75b8a9 and 4fe1607 finished with no failed check.
   * **`docs:` 3438c75:** STATS §5.8's repack bench, GIT.md's worker costs and troubleshooting, this log.
   * **Verified here:** `npm run check`; `npx vitest run packages/git` 3× green (24 of 24 each, git 2.43); `packages/db` once (222 passed, 7 skipped); the bench as above. Next: CI green on both runs of the next head; then PR #88 waits on review and merge, and step 10.5 (`zen-git serve`) is planned on the user's word.
+  * Committed faf0482 (this verification) and pushed. CI on 3438c75 finished with no failed check; CI on faf0482 was still running when plan mode came on (a worker restart). The working tree is clean.
+  * **Once plan mode ends:**
+    1. Confirm CI on faf0482 is green on both runs (push and pull_request). On a red, root-cause it as the PR's rules say.
+    2. Then copy this file to `docs/MILESTONE-10.md` with the next commit, not on its own: copying now would only start CI again.
+    3. PR #88 then waits on review and merge. Step 10.5 (`zen-git serve`) is planned in detail on the user's word.
+    4. A safety-net check-in about 50 minutes after the last activity, if CI is green and nothing else is pending.
+  * **CI green on both runs of faf0482** (push 43780431988 and pull_request 43780437696), every job; PR #88 mergeable (clean). **Step 10.4 is done;** PR #88 waits on review and merge. This line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * **Once plan mode ends:** update PR #88's description, which still says only the `spec:` commit is in (the summary: the worker, repack, publish; the stall and its fix; the bench; the tests and controls; the CI note). No check-in: CI is green and nothing waits on CI.
+  * **Next, on the user's word:** restart from main once PR #88 is merged, bringing these lines into the docs copy, and plan step 10.5 (`zen-git serve`) in detail.
+  * PR #88's description updated (the whole step). **PR #88 merged** (the user, 2026-11-28 21:15 UTC). **Step 10.4 is done.** The PR's subscription ended with the merge; no check-in is pending. The user asked whether to compact: yes.
+  * **After compacting, on the user's "go":**
+    1. Restart from main by fast-forward (`git fetch origin main && git merge --ff-only origin/main`).
+    2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since faf0482.
+    3. Plan step 10.5 (`zen-git serve`: SSH and smart HTTP on localhost over the mirror core) in detail here, in plan mode; commit the plan, open a new PR, and subscribe.
+    4. Stop there: 10.5's implementation starts on the user's next "go".
+* **Step 10.5** (`zen-git serve`, the local server):
+  * **Go** (the user, after compacting). Restarted from main by fast-forward (d7b13ff, PR #88's merge); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since faf0482. Step 10.5 planned in detail below ("Step 10.5 in detail"), in plan mode.
+  * **On approval of this plan:**
+    1. Copy this file to `docs/MILESTONE-10.md` and commit `docs: step 10.5 plan`.
+    2. Push, open the PR, and subscribe.
+    3. Stop there: implementation starts on the user's next "go".
+  * **Approved** (the user). This file copied to `docs/MILESTONE-10.md`; the plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the `spec:` commit (item 1 of "Step 10.5 in detail"), then the engine, the server, the tests and the docs.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -884,6 +906,223 @@ Each test gives git a `GIT_CONFIG_GLOBAL` of its own, and the child processes ge
 * **A push skips any known pack hash,** live or replaced.
 * **The worker runs the scheduler** (gc by delayed messages, as §9 says), and the grace is 24 h.
 * **`publish` writes one full pack each time,** not incrementally.
+
+## Step 10.5 in detail: the local server `zen-git serve`
+
+`zen-git serve <zen://host>` is one long-running process. It serves every repo of every fs on that host that the vault's device can unlock, to stock git on the same machine:
+* `ssh://git@127.0.0.1:<port>/<fs>/<repo>.git`, through our SSH engine
+* `http://127.0.0.1:<port>/<fs>/<repo>.git`, through `git http-backend`
+
+Both sit over the mirrors and the hook that `git-remote-zen` already uses (git.md §5–§7), so a push through the server is the same zen transaction. Three pieces are new:
+1. the SSH engine accepts an `env` request for `GIT_PROTOCOL`
+2. `@zen/svc` gains a way to run a layer on a local socket, with no relay
+3. `packages/git` gains the server and `zen-git token`
+
+The git side of the SSH code is written against `SshStep`, so 10.6 can run the same handler under `serve()`.
+
+**Survey (this session):**
+* **git.md §8.1 as written:**
+  * SSH runs the exec commands `git-upload-pack '<path>'` and `git-receive-pack '<path>'` only, with `<path>` = `/<fs>/<repo>`.
+  * The allowed keys are `authorized_keys` lines.
+  * `GIT_PROTOCOL` is accepted from an `env` request.
+  * HTTP is `git http-backend` on `127.0.0.1` and `::1`. `Host` is checked (421 otherwise), and Basic auth's password is a `zen-git token` (hashed on the server; 401 when wrong). `Git-Protocol` is passed through.
+* **The engine refuses `env`** (svc.md §7.2: "`pty-req`, `env`, … get CHANNEL_FAILURE"). The code is `on_request` (`crates/zen-svc/src/ssh/channel.rs:241`), and the events are `Event` (`ssh/mod.rs:231`). OpenSSH sends `env` with want-reply false, before `exec`.
+* **The `ssh()` layer is relay-shaped:**
+  * `LayerConn` runs `prepare(input, eof, finSent, wake)`, then `open(p, ctx)` → `view` → the handler → `finish()` → `committed(p, f)` (`packages/svc/src/layer.ts:141`).
+  * The SSH layer restores the wasm `SshConn` from its sealed state in both `prepare` and `open` (`ssh.ts:230`, :276).
+  * `starttls.test.ts`'s `Driver` (:103) already drives a `LayerConn` over a `net.Socket` one step at a time, with no relay.
+  * A layer opens with a `SvcInfo`: `window`, `out_window`, `handshake_secs`, `idle_secs` and the rest.
+* **`serve()`'s handler** is `(step, tx) => void | Promise<void>`, and `ServeHandle.wake(key)` wakes the connections registered by `step.wakeOn(key)` (`serve.ts:51`, :248).
+* **The helper's connect** (`packages/git/src/helper.ts:61`) does, in order:
+  1. lock the mirror
+  2. `signIn`
+  3. `syncRepo`
+  4. unlock for `upload-pack`
+  5. run the service with the hook's environment (`ZEN_GIT_URL`, `ZEN_GIT_MIRROR`, `ZEN_GIT_NODE`, `ZEN_GIT_HOOK`, plus `GIT_PROTOCOL=version=2` for `upload-pack`)
+  6. `settlePushed` after `receive-pack`
+
+  The hook signs in again in its own process (`hook.ts`).
+* **The object format of a new repo** comes from the client's `GIT_DIR` (`localFormat()`). A server can't see that.
+* **Tests:**
+  * `packages/client/src/testing/ssh.ts` has test keys, `known_hosts` and `sshArgs`.
+  * `apps/echo/test/ssh.test.ts:145` runs real git over SSH with `GIT_SSH_COMMAND`.
+  * `packages/git/test/world.ts` is `GitWorld`.
+  * `git-http-backend` is in `/usr/lib/git-core` here.
+
+### 1. `spec:` commit (svc.md §7.2 and a new §7.4, git.md §8.1, §11, §12)
+
+* **svc.md §7.2, channel requests:** a service may name environment variables it accepts (`env` in its options, none by default; git's server names `GIT_PROTOCOL`).
+  * An `env` request for a named variable, before the channel's `exec`, `shell` or `subsystem`, reaches the application once, as an event with the name and the value. The value is at most 256 bytes.
+  * The request gets CHANNEL_SUCCESS when a reply is wanted.
+  * Any other `env` request gets CHANNEL_FAILURE, as now. Nothing of it is kept in `engine_state`.
+* **svc.md, a new §7.4, a layer on a local socket:**
+  * A handler can serve a layer on a TCP listener of its own, with no relay: the same steps, the same views, and the engine's state kept in memory.
+  * Nothing is sealed or taken over, and a step never runs twice.
+  * It is for a server on the user's own machine (git.md §8.1).
+* **git.md §8.1:**
+  * **The command:** `zen-git serve <zen://host> [--ssh ADDR:PORT] [--http ADDR:PORT] [--allow-host NAME]…`.
+    * The defaults are `127.0.0.1:2422` and `127.0.0.1:2480`, and either side can be turned off with `off`.
+    * Port 0 picks a free port. It prints `ssh 127.0.0.1:N` and `http 127.0.0.1:N` once it listens.
+  * **Its files,** in `$XDG_CONFIG_HOME/zen-git/serve/`, mode 0600:
+    * `ssh_host_ed25519_key` and `ssh_host_mldsa44-ed25519_key`, made on first start
+    * `authorized_keys`, which the user writes. It is read at each login, and with no file every key is refused (with a line saying where it goes)
+    * `tokens`, one SHA-256 of a token per line
+  * **Paths:**
+    * SSH takes `'/<fs>/<repo>[.git]'` and `'<fs>/<repo>[.git]'` (scp-style `host:1/repo`).
+    * HTTP takes `/<fs>/<repo>.git/…`.
+    * Any other path, a `..`, or another command is refused: exit 128 with `zen: …` on stderr, or HTTP 404.
+  * **The fs sessions:**
+    * One signed-in `Opened` per fs, opened on first use and shared.
+    * It closes after 10 minutes unused.
+    * After an error it is reopened once.
+  * **Each SSH connection** syncs as the helper does. The lock is held for `receive-pack`'s whole run, and for `upload-pack` only during the sync.
+  * **HTTP's two requests:**
+    * `GET …/info/refs?service=…` syncs under the lock, then releases it.
+    * `POST …/git-receive-pack` takes the lock, syncs again (a refs read when nothing changed), runs the backend, and settles.
+    * `POST …/git-upload-pack` neither locks nor syncs.
+    * A ref that moved between the two requests is refused by `receive-pack` itself, as a stale push.
+  * **A repo created through the server is sha1.** A sha256 repo is created by a first push through `git-remote-zen`, and then served either way.
+  * **`zen-git token [--url http://127.0.0.1:PORT]`:**
+    * It adds a token's hash to `tokens` and prints the token.
+    * It also hands the token to git's credential helper (`git credential approve`, user `zen`), so a configured helper stores it.
+* **git.md §11:**
+  * The local server holds the plaintext mirrors, as the helper does, plus the server's own files above.
+  * Anything on the machine that can reach `127.0.0.1` and holds a key or a token can read and push every repo the device can.
+* **git.md §12:**
+  * sha256 repos can't be created through the server.
+  * SSH user certificates aren't accepted.
+  * The user name is ignored: the key decides.
+
+### 2. `svc:` commit (the engine's `env`, the wasm binding, and `@zen/svc`'s `env` and `listen`)
+
+* **`crates/zen-svc`:**
+  * `Options.env: Vec<String>` (default empty).
+  * In `on_request`, an `env` arm for a free channel: a named variable with a value of at most 256 bytes gives `Event::Env { ch, name, value }` and success; anything else gives failure.
+  * The test client (`client.rs`) can send `env`.
+* **`zen-svc-wasm`:**
+  * `SshConfig`'s options gain `env: string[]`.
+  * The event `{type: 'env', ch, name, value}`.
+* **`@zen/svc`:**
+  * `SshLayerOptions.env?: string[]`, and `SshEvent`'s `env` variant.
+  * **A new `local.ts`:** `listen(opts)` → `Promise<LocalServer>`.
+    * `opts` is `{layer, handler: (step) => void | Promise<void>, host, port, window?, outWindow?, onError?}`.
+    * The server is `{address: {host, port}, wake(key), close()}`.
+    * It drives a `LayerConn` per socket, as `starttls.test.ts`'s `Driver` does.
+    * It makes up a `SvcInfo`: a 4 MiB `window` and `out_window`, an 8 MiB channel window for `ssh()` unless one is given, `idle_secs` 0, and `handshake_secs` 60.
+    * Output goes out with the socket's back-pressure: the next step waits for `drain` once 4 MiB are queued.
+    * `wake` and `wakeOn` work as `ServeHandle`'s do. `close()` stops listening, ends the connections and frees the engine.
+  * It is exported from the package index.
+* **The cost to watch:** the SSH layer restores the engine from its state twice per step. The local server's SSH clone is measured against its HTTP clone. If SSH is more than 2× slower on this repo's history, the local driver keeps one live `SshConn` per connection instead (an internal option of `ssh()`'s `LayerConn`), and the log says so.
+
+### 3. `git:` commit (`packages/git`)
+
+* **`mirror.ts`:**
+  * `serviceEnv(u, m, service, protocol?)`: the hook's environment, now shared with the helper. `protocol` is the client's `GIT_PROTOCOL` (checked against `^[a-z0-9=:.,]{1,64}$`), passed through only when it is set.
+  * `repoUrl(server, fs, repo)` builds the `RepoUrl` a mirror is named by.
+* **`sessions.ts`:**
+  * `Sessions(server, vault)`, whose `get(fs)` shares one sign-in per fs.
+  * It closes a session after it has been idle, and reopens once after a failed sync.
+  * `close()`.
+* **`serve-ssh.ts`:**
+  * `gitSsh(ctx)` returns the `SshStep` handler:
+    * the login question, answered from `authorized_keys` (by fingerprint, read at each question)
+    * the `env` events, then `exec`, parsed by a strict path rule
+  * Per channel, a `GitChannel`:
+    1. an async start (sync, unlock for `upload-pack`), then a spawned `git upload-pack` or `git receive-pack` with pipes
+    2. its stdout and stderr buffered, at most 1 MiB, with the child paused above that. They are written to the channel as its window allows, and the connection is woken (`wake(conn)`) when output arrives.
+    3. the channel's data written to the child's stdin and acked, but only while `write()` returns true; `drain` wakes the connection
+    4. on EOF, the child's stdin is ended
+    5. once the child has exited and its output is all sent, `exit(code)` and `close()`
+  * A closed channel or connection kills `upload-pack` and ends `receive-pack`'s stdin. A push already in its hook finishes, since its zen transaction is atomic.
+  * Errors reach the client as `zen: …` on stderr, with exit 128.
+* **`serve-http.ts`:**
+  * A `node:http` server on the configured address.
+  * It checks `Host` (421), then Basic auth against `tokens` (401 with `WWW-Authenticate`, compared with `timingSafeEqual` of the hashes).
+  * Then the path rule, the sync and lock flow of §8.1, and `git http-backend` as a CGI child:
+    * `GIT_PROJECT_ROOT` is the host's mirror directory and `PATH_INFO` the request's path
+    * `GIT_HTTP_EXPORT_ALL` and `REMOTE_USER=zen` are set
+    * `Git-Protocol` becomes `GIT_PROTOCOL`
+    * the hook's environment is added
+  * The request body is streamed in, and the CGI headers parsed off the output.
+* **`serve.ts`:** `serve(opts)`:
+  * the host keys (made with `sshGenerateHostKey` on first start)
+  * `listen({layer: ssh({hostKey: [hybrid, ed25519], env: ['GIT_PROTOCOL']}), handler: gitSsh(…)})`
+  * the HTTP server
+  * the log lines
+  * SIGINT and SIGTERM: stop listening, wait up to 30 s for `receive-pack`s in flight, then close the sessions
+* **`cli.ts`:** `serve` and `token`.
+
+### Tests (`packages/git/test/serve.test.ts` on `GitWorld`; `packages/svc` and `crates/zen-svc` for the engine and `listen`)
+
+* **Engine (Rust):**
+  * `tests/ssh.rs`:
+    * an `env` for a named variable gives the event and success
+    * an unnamed one, a 257-byte value, and one after `exec` all give failure and no event
+    * a state taken between `env` and `exec` restores
+  * `tests/openssh.rs` (9.6): `ssh -o SetEnv=GIT_PROTOCOL=version=2` delivers it.
+* **`@zen/svc`** (`packages/svc/test/local.test.ts`):
+  * `listen` with `raw()` echoes
+  * `listen` with `ssh()` serves OpenSSH `exec` and a 50 MB `cat` whose SHA-256 matches
+  * `wake` calls the handler without input
+  * `close()` ends the connections
+* **The server** (real git, the bundle, a `zen-git serve` process per test file, as alice):
+  * **SSH:**
+    * clone `ssh://git@127.0.0.1:N/<fs>/<repo>.git` (`fsck --strict`, every ref, HEAD), push, and fetch
+    * a `git-remote-zen` clone sees the SSH push, and an SSH fetch sees a helper push (the sync)
+    * `GIT_TRACE_PACKET` shows protocol v2
+    * the scp form `127.0.0.1:1/repo` works
+  * **SSH refusals:**
+    * a key not in `authorized_keys` is refused (`Permission denied (publickey)`), and a key added to the file while the server runs is let in
+    * a shell, another command, `'/1/../x'` and an unknown fs all fail with a clear message
+  * **HTTP:**
+    * `zen-git token`, then clone, push and fetch through `credential.helper=store` (a temporary file), with protocol v2
+    * no auth and a wrong token get 401
+    * `Host: evil.example` gets 421 (a raw request)
+    * `--allow-host` lets a named host in
+  * **Both:**
+    * a new repo pushed over SSH is created (sha1)
+    * a missing repo's clone says "no such repo"
+    * an SSH push and a helper push to one branch at once: exactly one wins
+  * **Rights:** a server running as carol (fs read only) serves clones, and refuses her push with `zen: push refused: forbidden …`, with nothing changed.
+  * **Memory:** the server's RSS idle, and its peak during a clone and a push of this repo's history over each protocol (logged for STATS).
+* **Negative controls,** each run once and restored, each failing its test:
+  1. the `Host` check removed: the 421 test
+  2. any token accepted: the 401 test
+  3. no sync before `upload-pack`: the SSH fetch of a helper push
+  4. `GIT_PROTOCOL` not passed to the child: the v2 test
+  5. every key accepted: the refused-key test
+  6. the engine sending success for an unnamed `env`: the Rust failure test
+
+### Docs (`docs:` commit)
+
+* **docs/GIT.md, a new §6, "The local server":**
+  * starting it; its files
+  * adding keys; `~/.ssh/config`'s `Host` entry
+  * `zen-git token` and the credential helper
+  * IDEs and containers: `--network host`, or `--allow-host`
+  * a systemd user unit and a launchd plist
+  * that the mirrors are plaintext (disk encryption)
+  * The later sections are renumbered.
+* **CLIENT.md:** `listen()`, and `ssh()`'s `env`.
+* **SVC.md:** `env`.
+* **STATS §5.8:** the server's clone and push times over SSH and HTTP, against the helper's, and its memory.
+* **spec/OPS.md §9:**
+  * `http-backend` enables `receive-pack` only with `REMOTE_USER` set
+  * git's SSH sends `GIT_PROTOCOL` with `SendEnv`
+* **README** and **the log.**
+
+### Verification
+
+* `cargo fmt --check`; clippy `-D warnings` on zen-svc and zen-svc-wasm (default and `--all-features`); `cargo test -p zen-svc` 3×.
+* `scripts/build-wasm.sh`; `npm run check`; `npx vitest run packages/svc packages/git apps/echo` 3×.
+* CI green on both runs (git 2.56.1 and OpenSSH 9.6 there).
+
+**Defaults chosen (overridable):**
+* **Ports `127.0.0.1:2422` (SSH) and `127.0.0.1:2480` (HTTP),** loopback only.
+* **`authorized_keys` is the user's to write:** the server doesn't copy `~/.ssh/*.pub` on its own.
+* **One server per zen host.** The path is `/<fs>/<repo>`, as §8.1 says.
+* **The hook still signs in in its own process,** as with the helper (about 1 s per push, STATS §5.8). The server doesn't pass it its session.
+* **A local driver for `ssh()`,** not a second SSH code path, so 10.6 reuses the handler.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
