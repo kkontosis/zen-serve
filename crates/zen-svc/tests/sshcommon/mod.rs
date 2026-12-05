@@ -66,6 +66,8 @@ pub struct App {
     modes: HashMap<u32, Mode>,
     /// Questions answered (signed or not), for tests.
     pub asked: Vec<(String, bool)>,
+    /// `env` events, in order.
+    pub env: Vec<(u32, String, Vec<u8>)>,
 }
 
 impl App {
@@ -75,6 +77,7 @@ impl App {
             users: vec!["test".into()],
             modes: HashMap::new(),
             asked: Vec::new(),
+            env: Vec::new(),
         }
     }
 
@@ -106,6 +109,14 @@ impl App {
                             n: n.parse().unwrap(),
                         },
                         Some(("exit", n)) => Mode::Exit(n.parse().unwrap()),
+                        Some(("printenv", n)) => Mode::Echo(
+                            self.env
+                                .iter()
+                                .rev()
+                                .find(|(c, k, _)| c == ch && k == n)
+                                .map(|(_, _, v)| v.clone())
+                                .unwrap_or_default(),
+                        ),
                         _ if cmd == "cat" => Mode::Cat,
                         _ => Mode::Exit(127),
                     };
@@ -121,6 +132,9 @@ impl App {
                         Mode::Exit(127)
                     };
                     self.modes.insert(*ch, m);
+                }
+                Event::Env { ch, name, value } => {
+                    self.env.push((*ch, name.clone(), value.clone()));
                 }
                 Event::Close { ch } => {
                     self.modes.remove(ch);

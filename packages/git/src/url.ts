@@ -36,6 +36,13 @@ export function parseFsId(s: string): number | undefined {
   return n <= 0xffff_ffff ? n : undefined;
 }
 
+/** Parse `zen://host` (no fs): for `zen-git serve`. */
+export function parseServerUrl(s: string): { server: string; host: string } {
+  const { server, host, parts } = split(s);
+  if (parts.length) throw new GitError(`${s}: expected zen://<host>[:<port>]`);
+  return { server, host };
+}
+
 /** Parse `zen://host/fs` (no repo): for `zen-git setup`. */
 export function parseFsUrl(s: string): { server: string; host: string; fs: number } {
   const { server, host, parts } = split(s);

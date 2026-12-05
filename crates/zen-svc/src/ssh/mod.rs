@@ -92,6 +92,9 @@ pub struct Options {
     pub rekey_bytes: u64,
     /// Seconds since the last key exchange before the server rekeys.
     pub rekey_secs: u64,
+    /// The environment variables an `env` request may set (svc.md §7.2),
+    /// matched exactly; none by default.
+    pub env: Vec<String>,
 }
 
 impl Default for Options {
@@ -103,6 +106,7 @@ impl Default for Options {
             window: 98_304,
             rekey_bytes: 1 << 30,
             rekey_secs: 3600,
+            env: Vec::new(),
         }
     }
 }
@@ -239,6 +243,13 @@ pub enum Event {
     Shell { ch: u32 },
     /// The channel asks for the subsystem `name`.
     Subsystem { ch: u32, name: String },
+    /// The channel sets the variable `name`, one the service accepts
+    /// ([`Options::env`]), before its `exec`, `shell` or `subsystem`.
+    Env {
+        ch: u32,
+        name: String,
+        value: Vec<u8>,
+    },
     /// New data in [`Conn::channel_data`].
     Data { ch: u32 },
     /// The client sent EOF on the channel.

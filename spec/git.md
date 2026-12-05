@@ -11,7 +11,7 @@ Built in milestone 10 (docs/MILESTONE-10.md). The design rests on step 10.2's sp
 | Way | URL | Runs on | Plaintext on |
 |---|---|---|---|
 | **`git-remote-zen`**, the remote helper (§7) | `zen://<host>/<fs>/<repo>` | the member's machine, run by git | that machine: the clone and the mirror |
-| **The local server** `zen-git serve` (§8.1) | `ssh://localhost:<port>/<fs>/<repo>`, `http://127.0.0.1:<port>/<fs>/<repo>` | the member's machine, one long-running process | that machine: the mirrors |
+| **The local server** `zen-git serve` (§8.1) | `ssh://git@127.0.0.1:<port>/<fs>/<repo>`, `http://127.0.0.1:<port>/<fs>/<repo>.git` | the member's machine, one long-running process | that machine: the mirrors |
 | **The relayed service** (§8.2) | `ssh://git@<host>:<port>/<fs>/<repo>` | a handler machine of a member (svc.md) | the handler machine, for every repo it serves |
 
 * `<host>` is the zen-serve server. `<fs>` is the fs id in decimal. `<repo>` is a repo name (§2.1); a trailing `.git` in a URL is ignored.
@@ -103,7 +103,8 @@ Before `upload-pack` or `receive-pack` runs, the mirror is synced:
 
 * A bare repository with the repo's object format, kept on the machine that serves git:
   * the helper's, per user: `$XDG_CACHE_HOME/zen-git/<host>/<fs>/<repo>.git` (`~/.cache` by default; `<host>` is the URL's `host[:port]`, so two servers' fs ids don't meet), so every clone of a repo on the machine shares one
-  * the local server's and the handler's: the same layout, under their own data directory
+  * the local server's (§8.1): the same mirrors, shared with the helper's on that machine (the lock serializes them)
+  * the relayed handler's: the same layout, under its own data directory
 * Its config: `uploadpack.allowFilter true`, `uploadpack.allowAnySHA1InWant true`, `receive.unpackLimit 1`, and the `pre-receive` hook of §4.
 * **Locking:** a sync and a `receive-pack` hold the mirror exclusively; `upload-pack` takes no lock. So no two pushes on one machine meet in one mirror, and none of git's ref locks is contended.
   * The lock is a directory next to the mirror, `<repo>.git.lock/`, made with `mkdir` (atomic), holding a file `pid` with the holder's process id. A process that finds it waits and tries again. It takes the lock over when that pid is no longer running (a crashed holder), by removing the directory and making it again. Node has no portable `flock`, and `mkdir` works on every local file system.
@@ -130,18 +131,36 @@ The remote helper (gitremote-helpers(7)) for `zen://` URLs. Git runs `git-remote
 
 ### 8.1 The local server
 
-One process (`zen-git serve`) serves every repo the device can open, to stock git, IDEs and containers on the same machine. It signs in through the vault as the device.
+One process (`zen-git serve <zen://host>`) serves every repo of every fs on that host that the vault's device can unlock, to stock git, IDEs and containers on the same machine. It signs in through the vault as the device (§1), and serves the same mirrors and hook as the helper (§5–§7), so a push through it is §4's transaction.
 
-* **SSH,** through the SSH engine (svc.md §7.2), with its host keys:
-  * exec commands `git-upload-pack '<path>'` and `git-receive-pack '<path>'` only, with `<path>` = `/<fs>/<repo>` (a trailing `.git` ignored); anything else is refused
-  * user keys from an allowed-keys file the server keeps (`authorized_keys` lines: `ssh-ed25519`, `rsa-sha2-*` and `ssh-mldsa44-ed25519`)
-  * protocol v2: git sends `GIT_PROTOCOL` in an `env` request (`ssh -o SendEnv=GIT_PROTOCOL`). That one variable is accepted and passed to the service; without it, v0 (the spike)
+* **The command:** `zen-git serve <zen://host> [--ssh ADDR:PORT] [--http ADDR:PORT] [--allow-host NAME]…`.
+  * The defaults are `127.0.0.1:2422` (SSH) and `127.0.0.1:2480` (HTTP). `off` turns either side off; port 0 picks a free port.
+  * Once it listens, it prints `ssh <addr>:<port>` and `http <addr>:<port>`, one line each, on stdout.
+  * SIGINT and SIGTERM stop the listeners, wait up to 30 s for the `receive-pack`s in flight, and close the fs sessions.
+* **Its files,** in `$XDG_CONFIG_HOME/zen-git/serve/` (`~/.config` by default), each mode 0600:
+  * `ssh_host_mldsa44-ed25519_key` and `ssh_host_ed25519_key`, the host keys (`openssh-key-v1`), made on first start. Both are offered, the hybrid first (svc.md §7.2).
+  * `authorized_keys`, which the user writes: OpenSSH's format (`ssh-ed25519`, `ssh-rsa` and `ssh-mldsa44-ed25519` keys; options and comments are ignored). It is read again at each login, so a key added while the server runs is let in at once. With no file, every key is refused, and the server logs where the file goes.
+  * `tokens`, the HTTP tokens' SHA-256 hashes in hex, one per line.
+* **The mirrors** are the helper's (§6), `$XDG_CACHE_HOME/zen-git/<host>/<fs>/<repo>.git`, shared with `git-remote-zen` on the machine.
+* **Paths.** A path names `<fs>/<repo>`, with an optional `.git`:
+  * SSH: `/<fs>/<repo>[.git]` or `<fs>/<repo>[.git]` (git's scp form, `127.0.0.1:<fs>/<repo>`), single-quoted as git sends it.
+  * HTTP: `/<fs>/<repo>.git/` followed by git's own paths (`info/refs`, `git-upload-pack`, `git-receive-pack`).
+  * Anything else is refused: another shape, a `..`, a name §2.1 doesn't allow, or an fs the device can't open. Over SSH the channel gets `zen: <reason>` on standard error and exit status 128, as git expects of a server; over HTTP, 404.
+* **SSH,** through the SSH engine (svc.md §7.2) on a local socket (svc.md §7.3):
+  * Only the exec commands `git-upload-pack '<path>'` and `git-receive-pack '<path>'` (also `git upload-pack`, `git receive-pack`). A shell, a subsystem or another command is refused as above.
+  * The user name is ignored: a key in `authorized_keys` may log in as any user (`git@` by convention).
+  * Protocol v2: git sends `GIT_PROTOCOL` in an `env` request (`ssh -o SendEnv=GIT_PROTOCOL`). The server accepts that one variable (svc.md §7.2) and passes it to the service when it is `[a-z0-9=:.,]`, at most 64 bytes; without it, v0.
 * **Smart HTTP,** through `git http-backend` (CGI) on the mirrors:
-  * bound to `127.0.0.1` (and `::1`); another address only by explicit configuration
-  * `Host` must be `localhost`, `127.0.0.1` or `[::1]`, with or without the port, or the answer is 421 (DNS rebinding)
-  * HTTP Basic auth, any user name, the password a token from `zen-git token`: 32 random bytes in base64url, kept hashed by the server, and stored by git's credential helper on the client. A wrong token is 401
-  * the `Git-Protocol` header is passed to the backend, so protocol v2 works
-* Both serve the same mirrors, with §6's locking.
+  * `Host` must be `localhost`, `127.0.0.1` or `[::1]`, or a name given with `--allow-host`, with or without the port, or the answer is 421 (DNS rebinding). It is checked first.
+  * Then HTTP Basic auth: any user name, the password a token from `zen-git token`, compared by SHA-256 against `tokens` (in constant time). No or a wrong token is 401 with `WWW-Authenticate: Basic realm="zen-git"`.
+  * The backend runs with `GIT_PROJECT_ROOT` = the host's mirror directory, `GIT_HTTP_EXPORT_ALL`, and `REMOTE_USER=zen` (without which it refuses `receive-pack`). The `Git-Protocol` header is passed as `GIT_PROTOCOL`, checked as above.
+* **The fs sessions:** one signed-in session per fs, opened on first use and shared by every connection and request to it. It is closed after 10 minutes unused. A sync that fails reopens it once and tries again.
+* **Locking and syncing,** with §6's lock:
+  * SSH, as the helper (§7): the lock, the sync (§5), then the service. For `upload-pack` the lock is released before it starts; for `receive-pack` it is held through the push and its settling.
+  * HTTP's requests: `GET …/info/refs?service=…` syncs under the lock, then releases it. `POST …/git-receive-pack` takes the lock, syncs again (a refs read when nothing changed), runs the backend, and settles. `POST …/git-upload-pack` neither locks nor syncs (git's stateless v2 requests follow an `info/refs` that synced). A ref that moved between `info/refs` and the push is refused by `receive-pack` itself, as a stale push.
+* **New repos:** a push to a repo that doesn't exist creates it (§4), in **sha1**: the server can't see the pusher's object format. A sha256 repo is created by a first push through `git-remote-zen`, and is then served either way. A fetch of a repo that doesn't exist fails with `no such repo`.
+* **`zen-git token [--url http://127.0.0.1:PORT]`:** adds a new token's hash to `tokens` and prints the token (32 random bytes, base64url). With `--url` it also hands it to git's credential helper (`git credential approve`, user `zen`), so a configured helper (`credential.helper store`, the OS keychain) keeps it.
+* **Rights** are the device's fs grants (§10): a server whose device has fs `read` only serves clones and refuses pushes (`zen: push refused: forbidden …`).
 
 ### 8.2 The relayed service
 
@@ -195,6 +214,7 @@ Built in 10.4 (`zen-git worker`, `zen-git repack`).
 * **The public mirror (§13):** nothing, unless it is published through the server's `/unencrypted`; then its contents are public.
 * **Which repo, unnamed:** each repo is a tree of its own (§2.2) with a topic of its own, so the server sees how many repos an fs has, and which one each push, fetch and repack touches, without their names.
 * **Never:** repo names, ref names, oids, file names (all sealed), or contents.
+* **The local server (§8.1)** keeps on the member's machine what the helper does (the plaintext mirrors), plus its host keys, `authorized_keys` and the tokens' hashes. Anything on the machine that reaches its loopback ports with a listed key or a token can read, and with fs `write` push, every repo the device can open: the server is as trusted as the machine's other local users and containers given access.
 * **The relayed service:** what svc.md §12 lists: the TCP connection's endpoints, timing and byte counts, and which handler serves it.
 
 ## 12. What isn't supported
@@ -205,6 +225,7 @@ From the spike's feature matrix (docs/MILESTONE-10.md, step 10.2): clone, fetch 
 * **signed pushes** (`git push --signed`): no `receive.certNonceSeed`, so git refuses them ("the receiving end does not support --signed push"); `--signed=if-asked` pushes unsigned
 * **Git LFS**, and **submodules** as one unit (each submodule is a repo of its own, with its own URL)
 * **symbolic refs** other than HEAD, and changing HEAD by a push (a `zen-git` command sets it)
+* **through the local server (§8.1):** creating a sha256 repo (it creates sha1; a sha256 repo is created through `git-remote-zen`), SSH user certificates, and per-user rights: the key decides, the user name is ignored
 * **over the public mirror (§13):** pushes, and shallow and partial clones (git's dumb HTTP protocol has none)
 
 ## 13. The public mirror

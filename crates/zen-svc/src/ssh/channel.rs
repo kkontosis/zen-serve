@@ -14,6 +14,8 @@ const MSG_CHANNEL_EOF: u8 = 96;
 const MSG_CHANNEL_CLOSE: u8 = 97;
 const MSG_CHANNEL_REQUEST: u8 = 98;
 const MSG_CHANNEL_SUCCESS: u8 = 99;
+/// The longest `env` value accepted (svc.md §7.2).
+const MAX_ENV_VALUE: usize = 256;
 const MSG_CHANNEL_FAILURE: u8 = 100;
 
 const OPEN_ADMINISTRATIVELY_PROHIBITED: u32 = 1;
@@ -268,6 +270,22 @@ impl Conn {
                 }
                 Err(_) => false,
             },
+            b"env" if free => {
+                let name = r.string()?;
+                let value = r.string()?;
+                r.done()?;
+                match std::str::from_utf8(name) {
+                    Ok(name)
+                        if value.len() <= MAX_ENV_VALUE
+                            && self.cfg.opts().env.iter().any(|e| e == name) =>
+                    {
+                        let (name, value) = (name.to_owned(), value.to_vec());
+                        self.events.push(Event::Env { ch, name, value });
+                        true
+                    }
+                    _ => false,
+                }
+            }
             _ => false,
         };
         if want {

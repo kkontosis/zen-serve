@@ -202,29 +202,34 @@ export class GitWorld {
     who: string,
     args: string[],
     env: NodeJS.ProcessEnv = {},
-  ): { proc: ChildProcess; lines: string[]; exited: Promise<number> } {
+  ): { proc: ChildProcess; lines: string[]; out: string[]; exited: Promise<number> } {
     const m = this.member(who);
     const proc = spawn(process.execPath, [ZEN_GIT, ...args], {
       cwd: m.home,
       env: { ...m.env, ...env },
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.procs.add(proc);
     const lines: string[] = [];
-    let buf = '';
-    proc.stderr!.on('data', (d: Buffer) => {
-      buf += d.toString();
-      const parts = buf.split('\n');
-      buf = parts.pop()!;
-      lines.push(...parts);
-    });
+    const out: string[] = [];
+    const split = (into: string[]) => {
+      let buf = '';
+      return (d: Buffer) => {
+        buf += d.toString();
+        const parts = buf.split('\n');
+        buf = parts.pop()!;
+        into.push(...parts);
+      };
+    };
+    proc.stderr!.on('data', split(lines));
+    proc.stdout!.on('data', split(out));
     const exited = new Promise<number>((r) =>
       proc.once('exit', (code, sig) => {
         this.procs.delete(proc);
         r(code ?? (sig ? 128 : 1));
       }),
     );
-    return { proc, lines, exited };
+    return { proc, lines, out, exited };
   }
 
   private exec(

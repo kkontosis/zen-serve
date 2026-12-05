@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Build zen-git's two bins (packages/git/src/cli.ts, git-remote-zen.ts) into
 // packages/git/dist/{zen-git,git-remote-zen}.mjs, with a shared chunk:
-// @zen/client and @zen/db from their sources, as for zen-connect. @zen/wasm
-// loads from node_modules (it finds its .wasm file there). The helper runs
+// @zen/client, @zen/db and @zen/svc from their sources, as for zen-connect.
+// @zen/wasm and @zen/svc-wasm load from node_modules (each finds its .wasm
+// file there). The helper runs
 // the hook as dist/zen-git.mjs, beside itself.
 //
 //   node scripts/build-zen-git.mjs
@@ -36,8 +37,9 @@ await build({
     '@zen/client/node': join(root, 'packages/client/src/node.ts'),
     '@zen/client': join(root, 'packages/client/src/index.ts'),
     '@zen/db': join(root, 'packages/db/src/index.ts'),
+    '@zen/svc': join(root, 'packages/svc/src/index.ts'),
   },
-  external: ['node:*', '@zen/wasm'],
+  external: ['node:*', '@zen/wasm', '@zen/svc-wasm'],
 });
 for (const b of ['zen-git', 'git-remote-zen']) await chmod(join(dist, `${b}.mjs`), 0o755);
 console.log('built packages/git/dist/{zen-git,git-remote-zen}.mjs');
