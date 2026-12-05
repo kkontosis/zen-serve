@@ -396,6 +396,28 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     * The README rows, and this log.
     * The checkout here was unshallowed (`git fetch --unshallow`) for the bench.
   * Next: push, and confirm CI green on both runs (git 2.56.1 and OpenSSH 9.6 there).
+  * Pushed 4c9ba9a, then 742c46b (`docs:`). PR #89's description updated for the whole step.
+    * **CI green on both runs of 4c9ba9a** (push 46198463627, pull_request 46198467589).
+    * **CI green on both runs of 742c46b** (push 46198659366, pull_request 46198662958).
+    * Both ran every job, with git 2.56.1 and OpenSSH 9.6.
+    * **Step 10.5 is done;** PR #89 waits on review and merge.
+    * Plan mode came on as CI finished (a worker restart), so this line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * A safety-net check-in was set for 23:57 UTC (trig_01AYQzngvWr2sewKySSH54xj). It found nothing new: the same head 742c46b, mergeable (clean), no reviews or comments. Plan mode was on, so no further check-in was set. Set one about 4 h on once plan mode ends, if the PR is still open.
+  * The second check-in (14:52 UTC, trig_01WayoSfuP2fXeRBvcBVYYTv) also found nothing new: the same head 742c46b, mergeable (clean), no reviews or comments. Plan mode was on again. **Once it ends:** set the third and last check-in about 4 h on. If that one finds nothing new too, stop and tell the user once.
+  * The third look (2026-12-05, after plan mode ended) found nothing new either: PR #89 is open, its head is still 742c46b, it is mergeable (clean), and it has no reviews or comments. That is three in a row, so check-ins have stopped, and none is pending. The PR's subscription stays on.
+  * **Next, on the user's word:**
+    1. Restart from main once PR #89 is merged, bringing these lines into the docs copy.
+    2. Plan step 10.6 (the relayed git service) in detail. It reuses `gitSsh` under `serve()`; its per-connection state must survive takeovers, which the local server's in-memory map doesn't need.
+    3. Then commit the plan, open a new PR, and subscribe.
+  * **PR #89 merged** (the user, 2026-12-05 15:30 UTC, 5f6e13e). **Step 10.5 is done.** The PR's subscription ended with the merge.
+* **Step 10.6** (the relayed git service):
+  * **Go** (the user). Planned in detail below ("Step 10.6 in detail"), in plan mode.
+  * **On approval of this plan:**
+    1. Restart from main by fast-forward (5f6e13e).
+    2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since 742c46b.
+    3. Commit `docs: step 10.6 plan`, push, open the PR, and subscribe.
+    4. Stop there: implementation starts on the user's next "go".
+  * **Approved** (the user). Restarted from main by fast-forward (5f6e13e). This file copied to `docs/MILESTONE-10.md`, which brings in the lines since 742c46b. The plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the `spec:` commit (item 1 of "Step 10.6 in detail"), then the code, the tests and the docs.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -1196,6 +1218,179 @@ The git side of the SSH code is written against `SshStep`, so 10.6 can run the s
 * **One server per zen host.** The path is `/<fs>/<repo>`, as §8.1 says.
 * **The hook still signs in in its own process,** as with the helper (about 1 s per push, STATS §5.8). The server doesn't pass it its session.
 * **A local driver for `ssh()`,** not a second SSH code path, so 10.6 reuses the handler.
+
+## Step 10.6 in detail: the relayed git service
+
+`zen-git relay zen://<host>/<fs>` is a handler of a relayed SSH service on zen-serve (svc.md). Teammates then `git clone ssh://git@<host>:<port>/<fs>/<repo>` with stock git and nothing installed. The server stays a blind relay, and two or more handlers take over from each other.
+
+It reuses 10.5's pieces:
+* the `ssh()` layer, now under `serve()` instead of `listen()`
+* the mirror, the sync and the hook
+* the git side of `serve-ssh.ts`
+
+Four things are new:
+1. Who a key belongs to: a signed `ssh_keys` table, checked against the signed ACL.
+2. Rights per member, checked before git runs.
+3. Steps that may run twice: `serve()` re-runs a step on a conflict, and a successor takes the connection over.
+4. Host keys shared by every handler.
+
+**Survey (this session):**
+* **`serve(db, {service, handler, layer, leaseTtlMs, renewMs, onError})`** (`packages/svc/src/serve.ts:58`).
+  * The handler is `(step, tx)` and runs inside the step's transaction.
+  * A commit conflict re-runs it with the same committed state and input. A throw is a `HandlerError`, which closes the connection and isn't retried.
+  * `ServeHandle.wake(key)` works with `SshStep.wakeOn` (10.5).
+* **The model app:**
+  * `apps/echo/src/ssh.ts` keeps each channel's progress in `c.state`, as JSON, so a successor continues it.
+  * Its worker (`apps/echo/workers/handler.ts`) is `serve(db, {service: ['svc', name], layer: await sshLayer(db), handler, leaseTtlMs})`, with the host key read from a `certs` row.
+  * Takeover tests: `apps/echo/test/ssh.test.ts:164`, 50 MB through `cat` across two kills.
+* **Services in tests:** `startWorld({services: [{name, path: ['svc', name], more: {window: 1048576}}]})`, then `w.servicePort(name)` (`apps/shared/harness.ts:87`). A handler needs topic `consume` on the service id (svc.md §2).
+* **The signed ACL:**
+  * `session.acl.head()` (`packages/client/src/acl.ts:100`) returns the verified `AclVersion`, whose `doc` holds `admins`, `members` (`{identity, devices}`) and `grants` (`{fs, topic?, rights, subject}`).
+  * `zw.fingerprint(publicIdentity)` gives a member's user id.
+  * `zw.verifySignature(publicIdentity, purpose, msg, sig)` checks a hybrid signature, and `SigningIdentity.sign(label, msg)` makes one.
+  * The label `zen/v1/sig/git-ssh-key` exists (`labels::SIG_GIT_SSH_KEY`, 10.2).
+* **The vault keeps only the identity's public bytes** (`packages/client/src/local/vault.ts:6`). So signing a key needs the member's device file (`identity_seed`), as `zen-git setup` uses it.
+* **git.md §8.2 as written:**
+  * the `ssh_keys` table, `fingerprint` → `{member, key, sig}`, with `sig` over `u32(fs) ‖ lp(fingerprint) ‖ lp(key)`
+  * rights are the key's member's fs grants
+  * the handler pushes as its own device, and the event's field 6 is the member
+* **OpenSSH 10.6p1** is built in the scratchpad (`openssh-10.6/ssh`), and CI's `openssh-pq` job builds it (`ZEN_TEST_SSH`).
+
+### 1. `spec:` commit (git.md §3, §6, §8.2, §10, §11, §12)
+
+* **§3, two new tables** in the `git` database (schema 1, changed in place):
+  * `ssh_keys`: pk `fingerprint` (`SHA256:…`), with `{member: user id, key: the public line, sig, added: ms}`
+  * `host_keys`: pk `alg`, with `{pem}`. The relayed service's host keys, one per kind, made by the first handler to start: an insert in a transaction, re-read on conflict. Every handler serves with the same keys, so clients pin one `known_hosts` line.
+* **§8.2, `zen-git relay zen://<host>/<fs> [--service svc/git] [--lease-ttl 5s]`:**
+  * It signs in from the vault as its device and serves the `[[service]]` whose id is the service path's topic id. The handler's member needs topic `consume` there, and fs `write` to push for others.
+  * The steps run in a database of their own (`git-svc`), so they never conflict with pushes on the `git` database's NsRoot (zendb.md §14.5).
+  * `ssh_keys` is read outside the step's transaction.
+* **§8.2, logins.** A key logs in when, all checked at each login:
+  1. `ssh_keys` holds its fingerprint
+  2. the row's `sig` verifies with the public identity of `member` in the signed ACL head
+  3. that member is still in the ACL
+  4. they have fs `read`
+
+  The user name is ignored. The member's id goes into the connection's state, so a successor knows it.
+* **§8.2, rights.**
+  * `git-upload-pack` needs the member's fs `read`, and `git-receive-pack` their fs `write`. Each is checked when the command arrives, against the ACL head, before git runs. A refusal is `zen: forbidden: …`, exit 128.
+  * The path's fs must be the service's fs.
+  * The hook pushes as the handler's device, with the member in the event's field 6 (`ZEN_GIT_MEMBER` in its environment).
+* **§8.2, steps that run twice.** Each channel's state (in `c.state`) holds:
+  * the service, the repo, `GIT_PROTOCOL`
+  * `in`: bytes written to git's stdin
+  * `out`: bytes of git's output taken by the channel
+  * the phase
+
+  A re-run step starts from the committed counts:
+  * input git already has is acked again, not written again
+  * output is resent from the committed `out`, since what an uncommitted attempt wrote was never sent
+
+  So a re-run step is invisible to git and to the client.
+* **§8.2, a takeover mid-command.**
+  * A successor finds a channel with a command in its state but no process of its own: git's service can't be resumed.
+  * It ends that channel: `zen: the git service's handler changed mid-command; run it again` on stderr, exit 128.
+  * The SSH connection itself continues: its login and its other channels.
+  * A push cut off this way either committed in zen or didn't (§4's transaction is atomic). The next fetch or push shows which.
+* **§8.2, the service's settings** in docs: `window = 1048576` (svc.md §7.2's advice for SSH), `idle_secs` (a long clone that sends nothing for minutes waits on git, not idle), and `resume = true`.
+* **§6:** a handler's mirrors are its user's (`$XDG_CACHE_HOME`), shared with that machine's helper and local server.
+* **§10:** the relayed service enforces fs `read` and `write` per member. Branch rules stay cooperative.
+* **§11:** what a handler machine sees, as written: every repo it serves, in plaintext, and the members' keys. Encryption ends there.
+* **§12:**
+  * a command in flight doesn't survive a takeover
+  * no SSH user certificates
+  * no per-repo rights finer than the fs's
+
+### 2. `git:` commit (`packages/git`)
+
+* **`signin.ts`:** the tables `ssh_keys` and `host_keys`.
+* **`keys.ts`** (new):
+  * `keyRecord(identity, fs, line)`: the fingerprint, and `sig` over §8.2's bytes
+  * `checkKey(row, acl, fs)`: the signature, membership and fs `read`
+  * `rightsOf(acl, member, fs)`
+  * `hostKeys(db)`: make them if absent, then read
+* **`relay-ssh.ts`** (new), `gitRelay(ctx)`, a `serve()` handler `(c, tx)` built on 10.5's `GitChannel`. Steps 1 to 6 below; the first three of them before the move from `serve-ssh.ts` and after:
+  * **Moved out of `serve-ssh.ts`:** `GitChannel`, `parseCommand` and `parsePath` go to `channel.ts`. `GitChannel` gains a committed-offsets mode, `step(ch, st)` reading and writing `st.in`/`st.out`, and an `env` hook for `ZEN_GIT_MEMBER`. `serve-ssh.ts` keeps using it without offsets.
+  1. **Logins:** the question is answered by `checkKey`, and the member is stored in `c.state`.
+  2. **`exec`:** the path, the fs, then `rightsOf`. Then `GitChannel` starts, keyed by `hex(conn)/ch` in a process-wide map, and wakes by `ServeHandle.wake`.
+  3. **Each step:** a channel in the state with no `GitChannel` here is a takeover's orphan, refused as above. Otherwise `step(ch, st)`.
+  4. **`close` events:** the `GitChannel` is closed.
+  5. **A connection no longer held** (released, lease lost): its `GitChannel`s are closed. `serve()` reports these through `onError`, so the relay keeps a sweep of conns seen against the held ones.
+  6. **`c.state`:** small JSON (the member, then per channel the service, repo, protocol, `in`, `out` and phase), well under the state's bound.
+* **`relay.ts`** (new), `runRelay({server, fs, service, leaseTtlMs, signal})`:
+  * sign in, open `git` and `git-svc`
+  * `hostKeys`, `ssh({hostKey: [hybrid, ed25519], env: ['GIT_PROTOCOL']})`
+  * `serve()`
+  * SIGINT and SIGTERM: `stop()`, then close the session
+* **`store.ts`:** the push event's field 6 from `ZEN_GIT_MEMBER` (`hook.ts` passes it through).
+* **`cli.ts`:**
+  * `relay`
+  * `key add <zen://host/fs> <pubfile> --device FILE`: signs and writes, with fs `write`. With `--out FILE`, it writes the signed record for a writer to add.
+  * `key import <zen://host/fs> FILE`
+  * `key list <zen://host/fs>`
+  * `key remove <zen://host/fs> <fingerprint>`
+* **`setup.ts`:** writers also get `consume` on `("svc", "git")`, so any writer can run a handler. Running it again adds only what is missing.
+
+### Tests (`packages/git/test/relay.test.ts`, on `GitWorld` with a `tcp` service `git`, `window` 1 MiB; two `zen-git relay` processes, as alice and as bob, `--lease-ttl 1s`)
+
+* **Unit** (`channel.test.ts`): a fake `SshChannel` and a `cat` child.
+  * An attempt whose state isn't committed, then the same step again: the child receives each byte once, and the client gets each output byte once.
+  * A successor (no `GitChannel`) refuses the orphan with exit 128 and the message.
+* **Keys:**
+  * `zen-git key add` by alice: her key logs in.
+  * A key row signed by another member (alice's row naming bob, or a forged `sig`) is refused.
+  * A key of a member removed from the ACL is refused.
+  * `key remove`: refused at the next login.
+* **Stock git through the relay** (OpenSSH 9.6):
+  * clone, fetch and push, protocol v2, fsck
+  * interop with `git-remote-zen` both ways
+  * the push's event has field 6, the member, and `device`, the handler's
+* **Rights:**
+  * carol (fs `read`, her key added by a writer through `--out` and `key import`) clones, and her push is refused before git runs (`zen: forbidden`). zen is unchanged.
+  * A path naming another fs is refused.
+* **Takeover:**
+  * A 3 MB-pack clone with the serving handler SIGKILLed mid-transfer: the clone fails with the message, or finishes if the cut came after its last byte. The retry through the other handler succeeds.
+  * A push with its handler SIGKILLed mid-transfer: zen's ref is the old tip or the new one, never anything else. The retried push lands or says `up to date`, and a fresh clone passes `fsck`.
+  * A fetch after a takeover on the same connection's next command works (`ssh -o ControlMaster` isn't needed: git opens one connection per command, so the test uses two commands in a row).
+* **Host keys:** both handlers serve the same `known_hosts` line.
+* **OpenSSH 10.6p1** (opt-in with `ZEN_TEST_SSH`, as CI's `openssh-pq` job; run here with the scratchpad build): a hybrid user key from `ssh-keygen -t mldsa44-ed25519`, with `HostKeyAlgorithms=ssh-mldsa44-ed25519`, clones.
+* **Memory:** each handler's RSS idle and its peak during the clone, logged for STATS.
+* **Negative controls,** each run once and restored, each failing its test:
+  1. the key's signature not checked: the forged-row test
+  2. the member's rights not checked: carol's push lands (the handler can write)
+  3. no offset skip on a re-run: the unit test's child gets bytes twice
+  4. no orphan refusal after a takeover: the clone hangs until the test's timeout
+  5. ACL membership not checked: the removed member's key logs in
+  6. no field 6: the event test
+
+### Docs (`docs:` commit)
+
+* **GIT.md, a new §7, "The relayed service":**
+  * the admin's `[[service]]` table (`window`, `idle_secs`, `resume`) and `zen-git setup`
+  * running `zen-git relay` on two machines, with systemd
+  * members adding keys (`key add`, or `--out` and `import` for read-only members)
+  * the `known_hosts` line, and URLs
+  * what a takeover does to a command in flight
+  * the trust model: the handler machines see every repo they serve, in plaintext
+  * §8–§10 renumbered
+* **STATS §5.8:** a clone and a push through the relay against the local server and the helper, and each handler's memory.
+* **spec/OPS.md §9:** `idle_secs` against a long `upload-pack` that sends nothing, and steps re-run on conflicts.
+* **TECH_DEBT:** TD-GIT-SCOPE gains §12's items.
+* **README, and the log.**
+
+### Verification
+
+* `npm run check`.
+* `npx vitest run packages/git packages/svc apps/echo` 3× green, with git 2.43 and OpenSSH 9.6.
+* The 10.6p1 test once, here.
+* CI green on both runs: git 2.56.1 and OpenSSH 9.6 there. `openssh-pq` once by dispatch, if the opt-in test joins that job.
+
+**Defaults chosen (overridable):**
+* **A command in flight fails at a takeover** (exit 128 and a message); the SSH connection survives. Git's own retry is the user's.
+* **The host keys live in the `git` database,** made by the first handler, so every handler serves the same ones.
+* **The steps run in a database of their own** (`git-svc`), apart from the `git` database's pushes.
+* **Keys are signed by the member's identity,** from their device file. A writer adds a read-only member's signed record.
+* **The service path is `("svc", "git")`,** one service per fs.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
