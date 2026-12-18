@@ -559,6 +559,7 @@ describe('setup (§10)', () => {
         1,
         ufs.topic('git').id,
         ufs.topic('zen', 'db', 'git', 'sched').id,
+        ufs.topic('svc', 'git').id,
       );
       expect(again.added).toBe(0);
       const { doc } = await t.w.admin.acl.head();

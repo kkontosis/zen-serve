@@ -13,7 +13,7 @@ import {
   statSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { isCode } from '@zen/client';
+import { bytes, isCode } from '@zen/client';
 import { git, recordPushed, refsOf } from './mirror.js';
 import { errText, signIn } from './signin.js';
 import { type PushPack, push, type RefUpdate } from './store.js';
@@ -134,6 +134,10 @@ async function pushIt(
   tips: string[],
   pack: PushPack | undefined,
 ): Promise<number> {
+  const mem = process.env.ZEN_GIT_MEMBER;
+  if (mem !== undefined && !/^[0-9a-f]{64}$/.test(mem)) {
+    throw new GitError(`ZEN_GIT_MEMBER: expected a user id in hex, not ${JSON.stringify(mem)}`);
+  }
   const z = await signIn(url.server, url.fs);
   try {
     const r = await push(z.db, z.fs, {
@@ -141,6 +145,7 @@ async function pushIt(
       format: format as 'sha1' | 'sha256',
       updates,
       device: z.device,
+      ...(mem ? { member: bytes.fromHex(mem) } : {}),
       ...(pack ? { pack } : {}),
       ...(process.env.ZEN_GIT_TEST_DIE_AFTER_UPLOAD
         ? {

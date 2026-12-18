@@ -51,6 +51,7 @@ export interface GitWorldOptions {
   /** The member who creates the database (fs write). */
   writer: string;
   server?: WorldOptions['server'];
+  services?: WorldOptions['services'];
 }
 
 export class GitWorld {
@@ -72,6 +73,7 @@ export class GitWorld {
       users: o.users,
       ...(o.grantsOf ? { grantsOf: o.grantsOf } : {}),
       ...(o.server ? { server: o.server } : {}),
+      ...(o.services ? { services: o.services } : {}),
     });
     const t = new GitWorld(w, await mkdtemp(join(tmpdir(), 'zen-git-')));
     try {
@@ -94,6 +96,7 @@ export class GitWorld {
       1,
       ufs.topic('git').id,
       ufs.topic('zen', 'db', 'git', 'sched').id,
+      ufs.topic('svc', 'git').id,
     );
     ufs.close();
     // git-remote-zen on PATH, as npm would link it.
