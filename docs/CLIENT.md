@@ -362,6 +362,7 @@ await h.stop();                                      // the server requeues its 
   await db.on(receivedTopic(db), (m) => h.wake(m.body.user));
   ```
   A wake that comes while a step runs is not lost: if the keys that step leaves include it, the connection steps again. Keys live only in the process that holds the connection: a successor calls the handler once when it claims a connection, with no input, so the handler registers them again (and tells its client what changed during the takeover). An idle connection costs no steps.
+* **What a handler keeps in memory** for a connection (a child process, a buffer) goes when the connection is no longer held there: `onRelease(conn)` is called once per claim when it ends, is released to a successor or closed, or goes with the lease or `stop()`. A successor finds only `c.state`. `zen-git relay` keeps each channel's git process this way, and its byte counts in `c.state`, so a step that runs again is invisible to git (git.md §8.2).
 * **Output larger than a step.** A step writes at most `c.room` bytes (`out_window`, less what the layer adds). A handler with more to send writes part of it, keeps its place in `c.state` and calls `c.again()`: the next step follows at once, without new input. IMAP sends a 10 MB message this way, 256 KiB a step, and a successor continues the literal where the last committed step left it.
 
 ### TLS: `tls()`

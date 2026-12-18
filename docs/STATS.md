@@ -371,6 +371,18 @@ Four runs:
 * **The server's memory is Node with both wasm modules** (the client's and the SSH engine's) and one signed-in session per fs; serving a clone adds a few MB, since git's own processes do the packing.
 * The synthetic test on every build (300 commits, a 134 KB pack): SSH push 0.6 s, SSH clone 0.23 s, HTTP clone 0.10 s, idle 113 MB with its sessions open.
 
+**The relayed service** (milestone 10 step 6: `packages/git/test/relay.test.ts`'s memory test, every build). One `zen-git relay` handler alone serves a clone of a 6 MB repo (two commits of 3 MB of random bytes) through a `tcp` service with `window = 1048576`, on a debug zen-serve on the same machine. Its RSS is read from `/proc/<pid>/status`. Three runs:
+
+| | Time | The handler's RSS |
+|---|---|---|
+| Idle, signed in, serving | | 93–100 MB |
+| **Clone** through the relay (the handler's mirror synced already) | 2.2–2.9 s | peak 142–172 MB |
+| `git-remote-zen` clone of the same repo into another member's empty cache (for comparison) | 0.69–0.85 s | |
+
+* **The relay costs about 3–4× the helper** on this clone: every SSH step is a zen-db transaction through the server (svc.md §4), carrying at most the service's window, and its output is revealed after the commit. The local server's steps stay in memory (svc.md §7.3).
+* **The handler's memory** is Node with both wasm modules and one session; serving adds a few tens of MB of buffered output (at most 1 MiB held per channel before git is paused).
+* **A takeover mid-command** (a handler SIGKILLed with `--lease-ttl 1s`): the cut clone and push each ended with exit 128 and the message in every run, and their retries through the other handler landed.
+
 ## 6. Integrity: what it costs
 
 Integrity (docs/INTEGRITY.md) costs signatures, round trips and bytes. Where each is measured:
