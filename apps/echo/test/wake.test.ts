@@ -145,15 +145,21 @@ async function peer(kind: 'raw' | 'tls'): Promise<Peer> {
   return { write: (t) => s.write(t), got: () => buf, end: () => s.destroy() };
 }
 
-function start(kind: 'raw' | 'tls', probe: Probe): ServeHandle {
+function start(
+  kind: 'raw' | 'tls',
+  probe: Probe,
+  onRelease?: (conn: Uint8Array) => void,
+): ServeHandle {
+  const more = onRelease ? { onRelease } : {};
   const h =
     kind === 'raw'
-      ? serve(db, { service: ['svc', 'echo'], handler: watcher(probe), onError })
+      ? serve(db, { service: ['svc', 'echo'], handler: watcher(probe), onError, ...more })
       : serve(db, {
           service: ['svc', 'echo-tls'],
           layer: tls({ cert: certs.chain, key: certs.key }),
           handler: watcher(probe),
           onError,
+          ...more,
         });
   handles.push(h);
   return h;
@@ -242,11 +248,18 @@ describe.each(['raw', 'tls'] as const)('waking (%s)', (kind) => {
 
   it('a successor calls the handler once on its claim, and a later wake reaches it', async () => {
     const one = fresh();
-    const h1 = start(kind, one);
+    // What the first one held is released to the successor, and reported once.
+    const released: string[] = [];
+    const h1 = start(kind, one, (c) => released.push(Buffer.from(c).toString('hex')));
     const a = await peer(kind);
     a.write('WATCH k\n');
     await until(() => a.got() === 'ok\n', 10_000, 'watching');
+    expect(released).toEqual([]);
+    // It may hold earlier tests' connections too, not yet reaped: each is reported once.
+    const held = h1.conns;
     await h1.stop();
+    expect(released).toHaveLength(held);
+    expect(new Set(released).size).toBe(held);
     const two = fresh();
     const h2 = start(kind, two);
     // Its claim calls the handler with no input: it registers its keys.

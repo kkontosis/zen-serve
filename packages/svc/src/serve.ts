@@ -69,6 +69,13 @@ export interface ServeOptions<S = RawStep> {
   renewMs?: number;
   /** Errors: a failed handler, a refused claim, a lost lease. */
   onError?: (e: unknown, conn?: Uint8Array) => void;
+  /**
+   * A connection is no longer held here: it ended, was released (to a
+   * successor, or closed), or went with the lease or `stop()`. What the
+   * handler keeps for it in memory can go; a successor that claims it
+   * continues from its last committed state. Called once per claim.
+   */
+  onRelease?: (conn: Uint8Array) => void;
   /** Options of each step's transaction. */
   txn?: DbTxnOptions;
   /**
@@ -129,6 +136,8 @@ interface Conn<S> {
   prep: Step0 | undefined;
   /** The key of its sealed input, on a service with an inbox. */
   inbox: zw.InboxKey | undefined;
+  /** `onRelease` was called. */
+  released: boolean;
 }
 
 /** A prepared step, with the input it was prepared from. */
@@ -232,7 +241,7 @@ export class ServeHandle<S = RawStep> {
     // A successor resumes from the newest cursors (svc.md §12).
     if (this.lease) await this.db.fs.integrity?.checkpoint().catch(() => {});
     if (this.lease) await this.svc.releaseLease(this.lease).catch(() => {});
-    for (const c of this.held.values()) free(c);
+    for (const c of this.held.values()) this.drop(c);
     this.held.clear();
     this.engine?.close();
     this.engine = undefined;
@@ -393,7 +402,7 @@ export class ServeHandle<S = RawStep> {
     );
     for (const c of this.held.values()) {
       c.gone = true;
-      free(c);
+      this.drop(c);
     }
     this.held.clear();
     this.lease = undefined;
@@ -519,6 +528,7 @@ export class ServeHandle<S = RawStep> {
       layer: this.engine!.conn(),
       prep: undefined,
       inbox: undefined,
+      released: false,
     };
     this.held.set(key, conn);
     try {
@@ -589,6 +599,7 @@ export class ServeHandle<S = RawStep> {
       // Closing already: nothing more to do but the reveals.
       conn.gone = true;
       this.held.delete(conn.key);
+      this.released(conn);
     }
     if (c.pending.length) {
       const reveals = c.pending.map((p) => ({
@@ -616,7 +627,7 @@ export class ServeHandle<S = RawStep> {
   /** Release a connection (with `close`: abort it) and forget it. */
   private async giveUp(conn: Conn<S>, close: boolean): Promise<void> {
     conn.gone = true;
-    free(conn);
+    this.drop(conn);
     this.held.delete(conn.key);
     const lease = this.lease;
     // A live connection goes to a successor: checkpoint its cursors first.
@@ -631,9 +642,25 @@ export class ServeHandle<S = RawStep> {
 
   private forget(conn: Conn<S>): void {
     conn.gone = true;
-    free(conn);
+    this.drop(conn);
     if (this.held.get(conn.key) === conn) this.held.delete(conn.key);
     if (this.ctl) void this.claim(this.ctl.signal);
+  }
+
+  /** Free a connection's WASM, and tell the handler it is no longer held. */
+  private drop(conn: Conn<S>): void {
+    free(conn);
+    this.released(conn);
+  }
+
+  private released(conn: Conn<S>): void {
+    if (conn.released) return;
+    conn.released = true;
+    try {
+      this.opts.onRelease?.(conn.conn);
+    } catch (e) {
+      this.report(e, conn.conn);
+    }
   }
 
   // ---------------------------------------------------------------- input
