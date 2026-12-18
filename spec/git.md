@@ -52,6 +52,8 @@ Every repo of an fs is in one zen-db database of that fs, `ns = "git"` (zendb.md
 | `repos` | `name` | `format` (`"sha1"` or `"sha256"`), `head` (a ref name, HEAD's target), `tree` (16 bytes), `next_seq` (u64), `created_ms`, `creator` (device id) |
 | `refs` | `[repo, ref]` | `oid` (bytes), `device` (the pusher's device id), `time_ms`, `seq` (the push's, below) |
 | `packs` | `[repo, hash]` | `seq` (u64), `size` (bytes), `objects` (count), `nodes` (`[pack, idx]` node ids), `state` (`"live"`, `"replaced"`, or `"pending"`: a repack's pack whose files are written and which isn't live yet, §9), `replaced_ms`, `by` (the hash of the pack that replaced it), `of` (a repack's pack only: the hashes it rolled up, §9) |
+| `ssh_keys` | `fingerprint` (`SHA256:…`, as `ssh-keygen -l` prints it) | `member` (a user id), `key` (the public key line, `<type> <base64>`), `sig` (bytes), `added` (ms): a member's SSH key for the relayed service (§8.2) |
+| `host_keys` | `alg` (`ssh-mldsa44-ed25519`, `ssh-ed25519`) | `pem` (the private key, `openssh-key-v1`): the relayed service's host keys (§8.2) |
 
 * `refs` has a private index `by_repo` on `repo`, and `packs` a private index `live` on `[repo, state, seq]` (zendb.md §5.4). So one repo's refs are read without reading the others', and its live packs are one range read in `seq` order, without its replaced ones.
 * **The packs table is the pack manifest:** a repo with thousands of pushes lists its packs with that one range read, and repacks (§9) keep the live ones few. There is no other listing.
@@ -74,8 +76,9 @@ A push is cut as one pack (or none) and applied in one transaction:
    4. Put each updated `refs` row, or delete it for a deleted ref.
    5. Emit one event to the topic `("git", repo, "pushes")` (zendb.md §11.1):
       ```
-      {1: repo, 2: device, 3: [{1: ref, 2: old oid | null, 3: new oid | null}], 4: pack hash | null, 5: seq}
+      {1: repo, 2: device, 3: [{1: ref, 2: old oid | null, 3: new oid | null}], 4: pack hash | null, 5: seq, 6?: member}
       ```
+      Field 6, the member's user id (32 bytes), is there only for a push through the relayed service (§8.2), whose device is the handler's.
       **And a repack request:** when the push adds a pack and the repo then has more than 16 live packs (a range read of `live`, limited to 17 rows), it also emits `repack` `{1: repo}` to the fs's topic `("git", "repack")` (§9).
    6. Commit.
 4. **A conflict** at commit (a concurrent push read or wrote the same rows):
@@ -104,7 +107,7 @@ Before `upload-pack` or `receive-pack` runs, the mirror is synced:
 * A bare repository with the repo's object format, kept on the machine that serves git:
   * the helper's, per user: `$XDG_CACHE_HOME/zen-git/<host>/<fs>/<repo>.git` (`~/.cache` by default; `<host>` is the URL's `host[:port]`, so two servers' fs ids don't meet), so every clone of a repo on the machine shares one
   * the local server's (§8.1): the same mirrors, shared with the helper's on that machine (the lock serializes them)
-  * the relayed handler's: the same layout, under its own data directory
+  * the relayed handler's (§8.2): the same mirrors again, those of the user running it, shared with that machine's helper and local server
 * Its config: `uploadpack.allowFilter true`, `uploadpack.allowAnySHA1InWant true`, `receive.unpackLimit 1`, and the `pre-receive` hook of §4.
 * **Locking:** a sync and a `receive-pack` hold the mirror exclusively; `upload-pack` takes no lock. So no two pushes on one machine meet in one mirror, and none of git's ref locks is contended.
   * The lock is a directory next to the mirror, `<repo>.git.lock/`, made with `mkdir` (atomic), holding a file `pid` with the holder's process id. A process that finds it waits and tries again. It takes the lock over when that pid is no longer running (a crashed holder), by removing the directory and making it again. Node has no portable `flock`, and `mkdir` works on every local file system.
@@ -164,11 +167,40 @@ One process (`zen-git serve <zen://host>`) serves every repo of every fs on that
 
 ### 8.2 The relayed service
 
-A relayed service (svc.md) whose handler is a `zen-git serve` on a member's machine: stock git anywhere reaches `ssh://git@<host>:<port>/<fs>/<repo>`, with nothing installed. The zen-serve server stays a blind relay, and handlers take over from each other (svc.md §6).
+A relayed SSH service (svc.md §7.2) of the fs, whose handler is `zen-git relay` on a member's machine. Stock git anywhere reaches `ssh://git@<host>:<port>/<fs>/<repo>`, with nothing installed. The zen-serve server stays a blind relay, and handlers on two or more machines take over from each other (svc.md §6).
 
-* **Keys to members:** the `ssh_keys` table of the `git` database, `fingerprint` → `{member: user id, key: the public key line, sig}`. `sig` is the member's hybrid signature (formats.md §7.3) with their user identity, purpose `zen/v1/sig/git-ssh-key`, of `u32(fs) ‖ lp(fingerprint) ‖ lp(key)`. So a member can add only their own keys, and a handler accepts a key only with a valid signature by a member of the fs's signed ACL (formats.md §9).
-* **Rights:** the key's member's fs grants (§10), from the signed ACL. The handler pushes as its own device, and the push's `refs.device` and event name the handler. The event also carries the member: field `6: member user id`.
-* **The handler sees the plaintext** of every repo it serves, and the keys of the members who use it. Encryption ends at the handler machine.
+* **The command:** `zen-git relay zen://<host>/<fs> [--service svc/git] [--lease-ttl 5s]`.
+  * It signs in from the vault as its device (§1) and serves the `[[service]]` whose id is the topic id of the service path (default `("svc", "git")`). Its member needs topic `consume` there (svc.md §2), and fs `write` to push for others (below). `zen-git setup` grants `consume` on `("svc", "git")` to every member with fs `write` (§10).
+  * The steps run in a database of their own, `git-svc` (`basic`), so they never conflict with pushes on the `git` database's NsRoot (zendb.md §14.5).
+  * SIGINT and SIGTERM stop it: no new claims, the steps in flight finish, and the lease is released, so another handler takes the connections over.
+* **The service's settings** (svc.md §2), in the admin's `[[service]]` table: `mode = "tcp"`, `window = 1048576` (svc.md §7.2's advice for SSH), `resume = true` (takeovers), and `idle_secs` long enough for git's quiet stretches (a large `upload-pack` counting objects sends nothing for a while; svc.md's timer doesn't fire while bytes wait on the handler).
+* **The host keys:** the `host_keys` table (§3), one of each kind, the hybrid offered first (svc.md §7.2). The first handler to start makes them: it inserts the missing rows in one transaction, and on a conflict reads the winner's. Every handler serves the same keys, so clients pin one `known_hosts` line.
+* **Keys to members:** the `ssh_keys` table (§3), read outside the step's transaction.
+  * `sig` is the member's hybrid signature (formats.md §7.3) with their user identity, purpose `zen/v1/sig/git-ssh-key`, of `u32(fs) ‖ lp(fingerprint) ‖ lp(key)`, where `fingerprint` and `key` are the row's, as UTF-8. So a member can add only their own keys.
+  * `zen-git key add <zen://host/fs> <pubfile> --device FILE` signs with the member's identity (from their device file, as `zen-git setup` does) and writes the row, which needs fs `write`. With `--out FILE` it writes the signed record as a file instead, and `zen-git key import <zen://host/fs> FILE` by a member with fs `write` adds it: so a member with `read` only gets a key in. `key list` and `key remove <fingerprint>` list and delete rows.
+* **Logins.** The user name is ignored (`git@` by convention). A key logs in when, all checked at each login:
+  1. `ssh_keys` holds its fingerprint, and the row's `key` is that key
+  2. the row's `sig` verifies with the public identity of `member` in the signed ACL head (formats.md §9)
+  3. so that member is still in the ACL
+  4. and has fs `read`
+
+  The member's id goes into the connection's state (below), so a successor knows it.
+* **Commands:** as the local server's (§8.1): only `git-upload-pack '<path>'` and `git-receive-pack '<path>'`, with `GIT_PROTOCOL` from an `env` request; anything else is refused with `zen: <reason>` on standard error and exit status 128. The path's fs must be the service's fs.
+* **Rights,** checked when a command arrives, against the ACL head, before git runs: `git-upload-pack` needs the member's fs `read`, `git-receive-pack` their fs `write`. A refusal is `zen: forbidden: …`, exit status 128.
+* **The push** is §4's transaction, by the hook as on the local server, with the handler's device: `refs.device` and the event's field 2 name the handler. The event's field 6 names the member, which the handler passes to the hook in its environment (`ZEN_GIT_MEMBER`).
+* **The mirrors** are those of the user who runs the handler (§6).
+* **Steps that run twice.** A step's transaction may run again (a conflict), and a successor may take a connection over (svc.md §6). Each channel's state, in the connection's application state, holds:
+  * the service, the repo, `GIT_PROTOCOL`
+  * `in`: the bytes of the client's input written to git's standard input
+  * `out`: the bytes of git's output (standard output and error, in the order they came) taken by the channel
+  * the phase: before the command, running, or done (its exit status and close sent)
+
+  A step that runs again starts from the committed counts. Input git already has is acked again, not written again. Output is sent again from the committed `out`, since what an attempt that didn't commit sent never reached the client. So a step run twice is invisible to git and to the client.
+* **A takeover mid-command.** A successor that finds a channel running a command it has no process for can't resume it: git's service lives in the process that started it.
+  * It ends that channel: `zen: the git service's handler changed mid-command; run it again` on standard error, exit status 128.
+  * The SSH connection continues: its login, and its other channels.
+  * A push cut off this way either committed in zen or didn't (§4's transaction is atomic); the next fetch or push shows which. The handler that lost the connection kills its `upload-pack`s and ends its `receive-pack`s' input, as the local server does for a closed channel.
+* **The handler sees the plaintext** of every repo it serves (§11).
 
 ## 9. Repack and gc
 
@@ -202,8 +234,10 @@ Built in 10.4 (`zen-git worker`, `zen-git repack`).
     * `append` to every member with fs `write`
     * `read` and `consume` to every member with fs `read`
     * and `read` and `consume` on `("zen", "db", "git", "sched")`, the scheduler's lease topic (§9), to every member with fs `write`, so any writer can run the repack job
+    * and `consume` on `("svc", "git")`, the relayed service's id (§8.2), to every member with fs `write`, so any writer can run a handler
   * The repack topic `("git", "repack")` is under the prefix, so a writer appends there (§4 step 3.5) and a job consumes there with the grants above.
   * `setup` adds only the grants missing, so running it again (after adding members) is safe. A member added later has no topic grants until it runs again.
+* **The relayed service (§8.2)** checks each member's fs `read` and `write` before git runs, from the signed ACL. The handler's own device does the push, so it needs fs `write` and the topic's `append`.
 * **Branch protection, force-push rules and protected tags are cooperative.** The local server and handlers enforce what the repo's rules say for pushes through them. A member with fs `write` can still write any ref with a client of their own: the server can't read refs, so it can't check them (TECH_DEBT TD-GIT-REF-POLICY).
 
 ## 11. What the server sees
@@ -215,7 +249,10 @@ Built in 10.4 (`zen-git worker`, `zen-git repack`).
 * **Which repo, unnamed:** each repo is a tree of its own (§2.2) with a topic of its own, so the server sees how many repos an fs has, and which one each push, fetch and repack touches, without their names.
 * **Never:** repo names, ref names, oids, file names (all sealed), or contents.
 * **The local server (§8.1)** keeps on the member's machine what the helper does (the plaintext mirrors), plus its host keys, `authorized_keys` and the tokens' hashes. Anything on the machine that reaches its loopback ports with a listed key or a token can read, and with fs `write` push, every repo the device can open: the server is as trusted as the machine's other local users and containers given access.
-* **The relayed service:** what svc.md §12 lists: the TCP connection's endpoints, timing and byte counts, and which handler serves it.
+* **The relayed service (§8.2):**
+  * The server: what svc.md §12 lists, the TCP connection's endpoints, timing and byte counts, and which handler serves it. The SSH session is encrypted end to end between git's client and the handler.
+  * **The handler machines see the plaintext** of every repo they serve (their mirrors, as the local server's), the members' public keys, and who fetched and pushed what. Encryption ends there: a member trusts every machine that runs a handler.
+  * **The host keys are in the fs** (§3), readable by every member with fs `read`. Such a member, with the server's operator to redirect the TCP connection, could pose as the service to another member: serve them other contents, or take their push (which it can't forward without their key). Members who don't trust every reader use the helper (§7) or their own local server.
 
 ## 12. What isn't supported
 
@@ -226,6 +263,7 @@ From the spike's feature matrix (docs/MILESTONE-10.md, step 10.2): clone, fetch 
 * **Git LFS**, and **submodules** as one unit (each submodule is a repo of its own, with its own URL)
 * **symbolic refs** other than HEAD, and changing HEAD by a push (a `zen-git` command sets it)
 * **through the local server (§8.1):** creating a sha256 repo (it creates sha1; a sha256 repo is created through `git-remote-zen`), SSH user certificates, and per-user rights: the key decides, the user name is ignored
+* **through the relayed service (§8.2):** a command in flight when its handler changes (it fails, and is run again), creating a sha256 repo (as the local server), SSH user certificates, and rights finer than the fs's (per repo, per branch)
 * **over the public mirror (§13):** pushes, and shallow and partial clones (git's dumb HTTP protocol has none)
 
 ## 13. The public mirror

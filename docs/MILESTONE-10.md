@@ -418,6 +418,13 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     3. Commit `docs: step 10.6 plan`, push, open the PR, and subscribe.
     4. Stop there: implementation starts on the user's next "go".
   * **Approved** (the user). Restarted from main by fast-forward (5f6e13e). This file copied to `docs/MILESTONE-10.md`, which brings in the lines since 742c46b. The plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the `spec:` commit (item 1 of "Step 10.6 in detail"), then the code, the tests and the docs.
+  * Committed 20c08a4 (`docs: step 10.6 plan`), pushed; PR #90 opened and subscribed.
+    * **CI green on both runs of 20c08a4** (push 47537026799, pull_request 47537046342). Mergeable (clean).
+    * A safety-net check-in (16:26 UTC, trig_01FJSacpjYartCju6RawrZk9) found nothing new. Check-ins stopped; the PR's subscription stays on.
+  * **The session moved to a new container** (2026-12-17). The branch is intact at 20c08a4. Lost with the old one: this plan file (recreated from `docs/MILESTONE-10.md` with these lines) and the scratchpad's OpenSSH 10.6p1 build (rebuilt with `scripts/build-openssh.sh` before the opt-in test).
+  * **Go** (the user, after a compaction). Plan mode came on with it, so implementation waits for this plan's approval.
+  * **Approved** (the user, 2026-12-18). Implementation started.
+  * **On approval:** copy this file to `docs/MILESTONE-10.md`, then the `spec:` commit, the `git:` code, the tests (rebuild OpenSSH 10.6p1 into the scratchpad for the opt-in test), the negative controls and the `docs:` commit; push and confirm CI green on both runs.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
