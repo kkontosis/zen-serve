@@ -2,7 +2,7 @@
 
 Git repositories kept in an encrypted fs, reached by stock git through a remote helper: `git clone zen://<host>/<fs>/<repo>`. The server stores packs and refs sealed, and never sees names, refs, oids or contents. The design is [spec/git.md](../spec/git.md). Milestone 10 builds it ([MILESTONE-10.md](MILESTONE-10.md)).
 
-This page covers `git-remote-zen` (step 10.3), the repack worker and the public mirror (step 10.4), and the local server `zen-git serve` (step 10.5), which serves the same repos to stock git over SSH and HTTP on the machine. The relayed service comes in a later step.
+This page covers `git-remote-zen` (step 10.3), the repack worker and the public mirror (step 10.4), the local server `zen-git serve` (step 10.5), which serves the same repos to stock git over SSH and HTTP on the machine, and the relayed service `zen-git relay` (step 10.6), which serves them to teammates' stock git through the zen-serve server.
 
 ## 1. Setting up
 
@@ -15,6 +15,7 @@ This page covers `git-remote-zen` (step 10.3), the repack worker and the public 
    ```
    * It grants `append` on the topic prefix `("git")` to every member with fs `write`, and `read` and `consume` to every member with fs `read`.
    * It also grants `read` and `consume` on `("zen", "db", "git", "sched")` to every member with fs `write`: the scheduler's lease, which the repack worker (§4) needs for its delayed gc.
+   * And `consume` on `("svc", "git")` to every member with fs `write`, so any writer can run a handler of the relayed service (§7).
    * It unlocks the fs with the admin's device slot, or with `ZEN_PASSPHRASE` if set.
    * Running it again adds only what is missing. Run it again after adding members.
 
@@ -165,26 +166,94 @@ git clone http://127.0.0.1:2480/<fs>/<repo>.git
   ```
   `launchctl load ~/Library/LaunchAgents/com.example.zen-git-serve.plist`.
 
-## 7. Costs
+## 7. The relayed service: `zen-git relay`
+
+Teammates reach the fs's repos with stock git over SSH through the zen-serve server, with nothing installed: `git clone ssh://git@<host>:<port>/<fs>/<repo>.git` (git.md §8.2). The server relays the encrypted SSH session blind. A **handler**, `zen-git relay`, runs on a member's machine and serves it; run it on two machines or more, and when one dies another takes its connections over.
+
+**Trust first:** every handler machine sees the plaintext of every repo it serves, the members' public keys, and who fetched and pushed what. Encryption ends there. Run handlers only on machines every member would trust with the code, as they would a git host.
+
+### 7.1 Once per fs (an admin)
+
+1. **The service,** a `[[service]]` table in `zen-serve.toml` (SVC.md): a `tcp` service on a port of its own, whose id is the topic id of `("svc", "git")` in the fs (`bytes.hex(fs.service('svc', 'git').id)`):
+   ```toml
+   [[service]]
+   name = "git"
+   fs = 1
+   id = "…"             # the topic id of svc/git, hex
+   mode = "tcp"
+   listen = "0.0.0.0:2222"
+   window = 1048576     # svc.md §7.2's advice for SSH
+   resume = true        # handlers take over from each other
+   idle_secs = 600      # git can be quiet for a while (counting objects)
+   ```
+2. **The grants:** `zen-git setup` (§1.1) also grants `consume` on `("svc", "git")` to every member with fs `write`, so any writer can run a handler. Run it again if it ran before this step.
+
+### 7.2 Running a handler (a writer)
+
+```
+zen-git relay zen://<host>/<fs>          # prints "ready svc/git" once it serves
+```
+
+* It signs in from the vault (§1.2) as its device, and serves until SIGINT or SIGTERM. Then the server hands its connections to another handler.
+* `--service svc/<name>` serves another service path; `--lease-ttl 5s` is how long a takeover waits after a handler dies (the default).
+* Its member needs fs `write`: it pushes for the members it serves, as its own device. The push's event names it (`device`) and the member (field 6), so CI sees both.
+* The first handler makes the service's **host keys** (a post-quantum hybrid and an Ed25519 key) and keeps them in the fs. Every handler serves the same ones.
+* Its mirrors are its user's, shared with the helper and `zen-git serve` on that machine (§3).
+* A systemd user unit, as for `zen-git serve` (§6), with `ExecStart=/usr/bin/env zen-git relay zen://zen.example.com/1`. Start it on two machines.
+
+### 7.3 Keys (each member)
+
+A member's SSH key logs in when the member signed it, is still in the ACL, and has fs `read`. A writer adds their own:
+
+```
+zen-git key add zen://<host>/<fs> ~/.ssh/id_ed25519.pub --device my-device.json
+```
+
+* The signature is made with the member's identity, from their device file (as `zen-git setup` reads it). Nobody can add a key in another member's name.
+* A member with fs `read` only can't write the table. They sign into a file, and a writer imports it:
+  ```
+  zen-git key add zen://<host>/<fs> ~/.ssh/id_ed25519.pub --device my-device.json --out carol.key
+  zen-git key import zen://<host>/<fs> carol.key      # by a writer
+  ```
+* `zen-git key list zen://<host>/<fs>` lists the keys (fingerprint, member, key), and `zen-git key remove zen://<host>/<fs> SHA256:…` removes one, refused from the next login on.
+* A member removed from the ACL is refused at once: each login checks the signed ACL's head. Rights are checked again at each command: `git-upload-pack` needs fs `read`, `git-receive-pack` fs `write`.
+* Ed25519, RSA and `ssh-mldsa44-ed25519` keys (OpenSSH 10.6 and later) work. The user name is ignored; `git@` by convention.
+
+### 7.4 Using it
+
+* **`known_hosts`:** a handler prints the service's host keys when it starts (`zen-git relay: host ssh-ed25519 AAAA…`, on standard error). Whoever runs it hands the lines to the members, who pin them once:
+  ```
+  echo "[<host>]:2222 ssh-ed25519 AAAA…" >> ~/.ssh/known_hosts
+  ```
+  OpenSSH before 10.6 takes the Ed25519 key, 10.6 and later the hybrid. Every handler serves the same keys, so the line stays right across takeovers.
+* **URLs:** `ssh://git@<host>:2222/<fs>/<repo>.git`, or with a `Host` entry in `~/.ssh/config` (as in §6) `<alias>:<fs>/<repo>`. Git's SSH sends `GIT_PROTOCOL`, so fetches speak protocol v2.
+* **New repos** pushed through the service are sha1, as through `zen-git serve`.
+* **A handler that dies mid-command:** the command in flight fails with `zen: the git service's handler changed mid-command; run it again`. Run it again: the SSH connection's next command goes to the new handler. A push cut off this way either landed in zen or didn't; the next fetch or push shows which.
+* **Host keys and readers:** the host keys are in the fs, readable by every member with fs `read`. A reader who could also redirect the TCP connection (with the server's operator) could pose as the service. Members who don't trust every reader use `git-remote-zen` or `zen-git serve`.
+
+## 8. Costs
 
 These are measured in [STATS.md](STATS.md) §5.8.
 * Each git command that reaches zen starts the helper (Node with the client's wasm, about 90–120 MB peak).
 * A push also starts the hook, a second process of the same size. Its sign-in resumes the vault's session, so the server signs no new challenge.
 * This repository's history (584 commits, 3.5 MB packed) pushes in about 1.8 s and clones in about 1.1 s. A plain `git clone` of it from a local bare repo takes 0.33 s.
 * **The local server** idles at about 75 MB, and peaks at about 130 MB serving this repository's history. Over SSH a clone takes 1.2 to 1.6 times its HTTP clone (the SSH engine runs in wasm, restored at each step).
+* **The relayed service:** each handler idles at about 90–100 MB, and peaks at about 140–170 MB serving a 6 MB clone. That clone takes 2.2–2.9 s, about 3–4× a `git-remote-zen` clone of it: every SSH step is a transaction through the server.
 * **The worker** keeps up with a push every 100 ms: about one repack per 16 pushes, each under a second or so, at 190–230 MiB peak. The live packs stay within 1.15× of one full `git repack -a -d`.
 
-## 8. Not supported
+## 9. Not supported
 
 These are git.md §12 and TECH_DEBT TD-GIT-SCOPE:
 * push options (`git push -o`) and signed pushes (`--signed`): git refuses them with a clear message
 * Git LFS
 * submodules as one unit (each is a repo of its own)
 * symbolic refs other than HEAD, and changing HEAD by a push
+* through `zen-git serve` and the relayed service: creating a sha256 repo (they create sha1), SSH user certificates
+* through the relayed service: a command in flight when its handler changes (it fails; run it again), and rights finer than the fs's
 
 **One case to know about:** a member with fs `read` only can't create the `git` database. Their clone of an fs where nobody has pushed yet fails until a writer's first push.
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 * **`zen: no device in the vault …`:** run `zen-git login`, or point `ZEN_GIT_VAULT` at the vault.
 * **`zen: fs N: this device can't unlock it`:** an admin adds the device's keyslot (§1.1).
@@ -192,6 +261,9 @@ These are git.md §12 and TECH_DEBT TD-GIT-SCOPE:
 * **`zen: push refused: forbidden …`:** the fs has no `write` for this member, or `zen-git setup` hasn't been run for the topic.
 * **`zen: pack … has gone (repacked)`:** a sync listed packs that a repack's gc then deleted, twice in a row. Run the command again.
 * **`Permission denied (publickey)` from the local server:** the key isn't in `~/.config/zen-git/serve/authorized_keys` (§6).
+* **`Permission denied (publickey)` from the relayed service:** the key isn't in `zen-git key list`, its member left the ACL or has no fs `read`, or its row's signature isn't its member's. A handler logs why (`login refused: SHA256:…: …`).
+* **`zen: forbidden: receive-pack needs fs write` from the relayed service:** the key's member has fs `read` only.
+* **`zen: the git service's handler changed mid-command; run it again`:** a handler stopped or died during the command (§7.4). Run it again.
 * **HTTP 401 from the local server:** no token was given, or it isn't in `tokens`: run `zen-git token --url …` again. **421:** the URL's host isn't `localhost`, `127.0.0.1` or a name given with `--allow-host`.
 * **The live packs keep growing:** no worker runs for the fs (§4), or its member lacks the scheduler's grant (run `zen-git setup` again).
 * **`ZEN_GIT_DEBUG=1`** prints the stack of an unexpected error. For the worker it also logs each failed repack attempt and each retried commit.

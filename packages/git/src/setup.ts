@@ -1,5 +1,5 @@
-// `zen-git setup` (spec/git.md §10): the topic grants of `("git")` and of the
-// scheduler's lease topic, once per fs, by an admin.
+// `zen-git setup` (spec/git.md §10): the topic grants of `("git")`, of the
+// scheduler's lease topic and of the relayed service, once per fs, by an admin.
 import { bytes, type Session } from '@zen/client';
 import type { SigningIdentity } from '@zen/wasm';
 
@@ -12,8 +12,9 @@ export interface SetupResult {
  * Grant `append` on the topic prefix `("git")` to every member with fs
  * `write`, and `read` and `consume` to every member with fs `read`; and
  * `read` and `consume` on the scheduler's topic `("zen", "db", "git",
- * "sched")` to every member with fs `write` (§9). Grants already there are
- * kept; only the missing rights are added.
+ * "sched")` to every member with fs `write` (§9), and `consume` on the
+ * relayed service `("svc", "git")` to them too (§8.2). Grants already there
+ * are kept; only the missing rights are added.
  */
 export async function setupGrants(
   session: Session,
@@ -21,6 +22,7 @@ export async function setupGrants(
   fs: number,
   topicId: Uint8Array,
   schedId: Uint8Array,
+  svcId: Uint8Array,
 ): Promise<SetupResult> {
   let added = 0;
   await session.acl.update(admin, (doc) => {
@@ -38,6 +40,7 @@ export async function setupGrants(
       if (g.rights.includes('write')) {
         add(topicId, g.subject, 'append');
         add(schedId, g.subject, 'read', 'consume');
+        add(svcId, g.subject, 'consume');
       }
       if (g.rights.includes('read')) add(topicId, g.subject, 'read', 'consume');
     }

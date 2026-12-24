@@ -109,6 +109,7 @@ pub fn label(name: &str) -> R<String> {
         "SIG_PASSWORD_SESSION" => labels::SIG_PASSWORD_SESSION,
         "SIG_CHECKPOINT" => labels::SIG_CHECKPOINT,
         "SIG_FS_HEADER" => labels::SIG_FS_HEADER,
+        "SIG_GIT_SSH_KEY" => labels::SIG_GIT_SSH_KEY,
         _ => return Err(js_err("param")),
     }
     .to_string())

@@ -151,6 +151,8 @@ export interface PushArgs {
   updates: RefUpdate[];
   pack?: PushPack;
   device: Uint8Array;
+  /** The member a relayed handler pushes for: the event's field 6 (§8.2). */
+  member?: Uint8Array;
   /** Test only: called after the upload, before the transaction. */
   afterUpload?: () => void | Promise<void>;
 }
@@ -334,6 +336,7 @@ async function apply(
     ],
     [4, a.pack?.hash ?? null],
     [5, seq],
+    ...(a.member ? ([[6, a.member]] as [Value, Value][]) : []),
   ]);
   tx.emit(pushesTopic(db, a.repo), PUSH_EVENT, body);
   return { ok: true, seq };

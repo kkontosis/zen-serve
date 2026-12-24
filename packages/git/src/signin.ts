@@ -63,6 +63,8 @@ export const MIGRATIONS = {
         ['seq', 'int'],
       ],
     });
+    await m.createTable('ssh_keys', { pk: ['fingerprint'], pad: true });
+    await m.createTable('host_keys', { pk: ['alg'], pad: true });
   },
 };
 

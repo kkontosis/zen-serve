@@ -63,6 +63,8 @@ export function serviceEnv(
 ): NodeJS.ProcessEnv {
   const env = cleanEnv(base);
   delete env.GIT_PROTOCOL;
+  // Only the relayed service names a member (§8.2), in its own channels.
+  delete env.ZEN_GIT_MEMBER;
   return {
     ...env,
     ZEN_GIT_URL: u.url,
