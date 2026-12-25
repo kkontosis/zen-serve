@@ -475,6 +475,15 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since afe72a8.
     3. Commit `docs: steps 10.7 and 10.8 plan (FrodoKEM and SLH-DSA hedges)`, push, open the PR, and subscribe.
     4. Stop there. 10.7's implementation starts on the user's next "go".
+  * **Approved** (the user). Restarted from main by fast-forward (62975d2); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since afe72a8; committed ed5d759 and pushed.
+  * **Before the PR opened, the user asked about a smaller signature hedge.**
+    * **The answer:**
+      * SP 800-230 (an NIST draft since April 2026) adds smaller SLH-DSA sets, at most 2^24 signatures per key.
+      * LMS and XMSS are stateful, which is unsafe for an identity used on several devices.
+      * FN-DSA is a lattice scheme too.
+      * MAYO and SQIsign aren't standardized.
+      * A third signature hedge adds nothing over SLH-DSA, which assumes only hashes.
+    * **The user agreed to the smaller SLH-DSA.** 10.8 now plans SP 800-230's sets, with FIPS 205's SHAKE-128s as the fallback. This line goes in with the next commit, which then opens the PR.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -524,7 +533,7 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
 
 **10.7, FrodoKEM for keys at rest** (detail below): X-Wing + FrodoKEM-976 for device keys, device keyslots and service inboxes. FrodoKEM's keys and ciphertexts are stored beside the ACL and the header, not inside them.
 
-**10.8, SLH-DSA on the trust roots** (detail below): a third, hash-based signature half on ACL versions and signed fs headers.
+**10.8, SLH-DSA on the trust roots** (detail below): a third, hash-based signature half on ACL versions and signed fs headers, in SP 800-230's smaller sets for limited signing.
 
 **10.9, benches, docs/GIT.md, the outcome:**
 * benches: clone, fetch and push of this repo's history and of a large synthetic one, through the helper, the local server and the relayed service, against `git clone` from a local bare repo; memory (RSS) of the helper and the server
@@ -1599,7 +1608,7 @@ Suite 1 changes in place, since no deployed data needs compatibility.
 * the ACL (the membership log, every version kept)
 * signed fs headers
 
-So these, and only these, gain a third, hash-based half: **SLH-DSA-SHAKE-128s** (FIPS 205). Its security rests only on hash functions.
+So these, and only these, gain a third, hash-based half: **SLH-DSA**, in one of NIST SP 800-230's smaller parameter sets for limited signing, at level 1 with SHAKE. The user chose these over FIPS 205's SHAKE-128s, whose signatures are 7,856 B. The sets allow at most 2^24 signatures per key, which suits keys that sign only ACL and header versions. Its security rests only on hash functions.
 
 **What stays as now:**
 * Device-level signatures: commits, checkpoints, sessions, events and db roots stay Ed25519 + ML-DSA-65. They are frequent, and SLH-DSA's 7.9 KB and slow signing would cost on every one.
@@ -1607,9 +1616,15 @@ So these, and only these, gain a third, hash-based half: **SLH-DSA-SHAKE-128s** 
 
 ### 1. Spike (scratchpad, logged here)
 
-* **The crate:** RustCrypto `slh-dsa` 0.2.0. Its KATs for SHAKE-128s pass, and it builds for wasm32.
-* **Timings:** keygen, signing and verifying in Rust and in Node's wasm, for SHAKE-128s and SHAKE-128f.
-* **The parameter set:** 128s (7,856 B signatures, slow signing) is chosen unless signing in the wasm takes more than about 5 s. Then 128f (17,088 B). The log says which.
+* **SP 800-230's status and its level-1 SHAKE sets:** final, or still the April 2026 draft? Log each set's parameters (n, h, d, h′, a, k, w), its signature size, and NIST's vectors if there are any.
+* **The crate:** RustCrypto `slh-dsa` 0.2.0 has only FIPS 205's twelve sets, and its parameter traits (`WotsParams`, `XmssParams`, `HypertreeParams`, `ForsParams`) are crate-private, so a new set can't be defined from outside. Check a newer release and upstream's issues and PRs for SP 800-230. Its KATs pass, and it builds for wasm32.
+* **The choice, in this order:**
+  1. **A release with the sets:** use it.
+  2. **Otherwise, a patch of the sets' type parameters** (`Shake<N, M>` plus the four trait impls), if every chosen set keeps FIPS 205's w = 16. Use it through `[patch.crates-io]` pinned to a commit, checked against NIST's vectors, and offered upstream as a PR. TECH_DEBT `TD-SLH-DSA-PATCH` drops it once a release has the sets.
+  3. **Otherwise** (another w, which the crate's WOTS+ fixes at 16, no vectors, or the sets withdrawn): use SHAKE-128s for now, and add a TECH_DEBT entry to switch. The log says why.
+* **Of the allowed sets,** the smallest signature whose signing in Node's wasm takes at most about 5 s.
+* **Timings:** keygen, signing and verifying in Rust and in Node's wasm, for the chosen set and for SHAKE-128s.
+* **The signature budget:** a key's trust-root signatures are at most the ACL versions plus the header versions it signs. The spike computes the bound from the server's limits, and the `spec:` commit caps the chains so that it stays under 2^24: ACL versions at most 2^22, and header versions per fs at most 2^22 divided by the configured fs count.
 
 ### 2. `spec:` commit (formats.md §7, §9.2, §12.1; labels.md; suites.md)
 
@@ -1647,7 +1662,8 @@ So these, and only these, gain a third, hash-based half: **SLH-DSA-SHAKE-128s** 
 
 **Defaults chosen (overridable):**
 * SLH-DSA on `acl` and `fs-header` only.
-* SHAKE-128s.
+* SP 800-230's level-1 SHAKE set with the smallest signature that signs in at most about 5 s in the wasm. The fallback is FIPS 205's SHAKE-128s, as the spike's order says.
+* The chains are capped so that a key never signs 2^24 times. A server refuses an ACL or header version past its cap (409).
 * Every identity carries the 32-byte SLH key, used only for these purposes.
 
 ## Verification (each sub-step)
