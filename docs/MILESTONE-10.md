@@ -447,6 +447,43 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
   * **Numbers** (STATS §5.8): a handler idles at 93–100 MB and peaks at 142–172 MB serving a 6 MB clone, which takes 2.2–2.9 s against 0.69–0.85 s through `git-remote-zen` (a debug server; every SSH step a transaction). The cut clone and the cut push ended with exit 128 and the message in all four runs that had them.
   * **Not done, as planned:** the opt-in 10.6p1 test is not added to CI's `openssh-pq` job, which runs only Rust tests; it would need Node, the wasm builds and the bundles there. It passed here in every run.
   * **Docs:** GIT.md §7 "The relayed service" (the service's config, handlers, keys, using it, the trust model), §1.1's grant, §8 costs, §9 not supported, §10 troubleshooting (renumbered); CLIENT.md (`onRelease`); STATS §5.8; spec/OPS.md §9 (steps run twice, `onRelease`, `idle_secs`, logging refused offers); README.
+  * Committed 610ce57 (`svc:`), 432041e (`git:`), afe72a8 (`docs:`), after 4832d90 (`spec:`); pushed. PR #90's description updated for the whole step.
+    * **CI green on both runs of afe72a8** (push 50402812833, pull_request 50402818269): 10 jobs passed, 6 skipped, with git 2.56.1 and OpenSSH 9.6 there. Mergeable (clean).
+    * **Step 10.6 is done;** PR #90 waits on review and merge. Plan mode came on as CI finished, so this line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * **Next, on the user's word:**
+    1. Restart from main once PR #90 is merged, bringing these lines into the docs copy.
+    2. Plan the next step of milestone 10 in detail (see "Steps" below), commit the plan, open a new PR, and subscribe.
+    3. Meanwhile, PR #90 stays subscribed. Once plan mode ends, set a safety-net check-in about 50 min after the last activity if the PR is still open.
+  * A safety-net check-in was set for 00:36 UTC (trig_01QKW9exsvzFt7bsPhn9yWNW). **PR #90 merged** (the user, 2026-12-24 23:46 UTC). **Step 10.6 is done.** The check-in was cancelled, and the PR's watch ended with the merge.
+* **New: two post-quantum hedges, before the benches** (the user, 2026-12-24):
+  * **Why:** on 2026-11-30, Anthropic published papers describing a quantum algorithm against the structured (module) lattices under ML-KEM and ML-DSA. Every report found says it is asymptotic and not practical at the standard sizes, and the advice is to keep ML-KEM and ML-DSA, at the highest level you can, in hybrids. Only secondary coverage was read: the network here blocks the sites.
+    * We use ML-KEM and ML-DSA everywhere (spec/suites.md, "Post-quantum status").
+    * Our hybrids don't help against this threat: a quantum computer that runs the attack also breaks X25519 and Ed25519.
+  * **The user's choices:**
+    1. **FrodoKEM** (plain LWE, with no ring structure; recommended by BSI and ANSSI; ISO/IEC 18033-2 Amd 2:2026) joins X-Wing for keys at rest. This is step 10.7.
+    2. **SLH-DSA** (hash-based, FIPS 205), as a second hedge. The user asked whether it is a good choice. It is, scoped to the long-lived trust roots. This is step 10.8.
+  * The benches and the outcome move to step 10.9.
+  * **Found by the survey:**
+    * **The ACL and the fs header are each stored as one value.** The ACL is `pack("acl", v)` and the header is `pack("hdr", fs)`. On FoundationDB a value holds at most 100,000 bytes.
+    * **So neither can hold FrodoKEM's ~15.7 KB keys or ciphertexts per device:**
+      * the ACL is already full at about 14 device certificates of 6,619 B each
+      * the header is already full at about 70 device slots of 1,284 B each
+    * **10.7 therefore keeps FrodoKEM's keys and ciphertexts outside both values.** Each is stored on its own, and named by its hash inside the signed or sealed object, as below.
+    * **The ACL's existing limit is a finding of its own:** about 14 devices listed in the ACL on FDB, while the HTTP limit is 1 MiB. Devices in the registry (api.md §15.2) don't count toward it. 10.7's spike confirms it against the FDB store's conformance test, and it gets a TECH_DEBT entry (`TD-ACL-VALUE`). It isn't fixed in this milestone.
+  * **Next, on approval of this plan:**
+    1. Restart from main by fast-forward (PR #90's merge).
+    2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since afe72a8.
+    3. Commit `docs: steps 10.7 and 10.8 plan (FrodoKEM and SLH-DSA hedges)`, push, open the PR, and subscribe.
+    4. Stop there. 10.7's implementation starts on the user's next "go".
+  * **Approved** (the user). Restarted from main by fast-forward (62975d2); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since afe72a8; committed ed5d759 and pushed.
+  * **Before the PR opened, the user asked about a smaller signature hedge.**
+    * **The answer:**
+      * SP 800-230 (an NIST draft since April 2026) adds smaller SLH-DSA sets, at most 2^24 signatures per key.
+      * LMS and XMSS are stateful, which is unsafe for an identity used on several devices.
+      * FN-DSA is a lattice scheme too.
+      * MAYO and SQIsign aren't standardized.
+      * A third signature hedge adds nothing over SLH-DSA, which assumes only hashes.
+    * **The user agreed to the smaller SLH-DSA.** 10.8 now plans SP 800-230's sets, with FIPS 205's SHAKE-128s as the fallback. This line goes in with the next commit, which then opens the PR.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -494,7 +531,11 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
 * two handlers, one killed mid-clone and mid-push: the other takes over (svc.md §6)
 * tests with OpenSSH 9.6 and 10.6p1 (a hybrid user key)
 
-**10.7, benches, docs/GIT.md, the outcome:**
+**10.7, FrodoKEM for keys at rest** (detail below): X-Wing + FrodoKEM-976 for device keys, device keyslots and service inboxes. FrodoKEM's keys and ciphertexts are stored beside the ACL and the header, not inside them.
+
+**10.8, SLH-DSA on the trust roots** (detail below): a third, hash-based signature half on ACL versions and signed fs headers, in SP 800-230's smaller sets for limited signing.
+
+**10.9, benches, docs/GIT.md, the outcome:**
 * benches: clone, fetch and push of this repo's history and of a large synthetic one, through the helper, the local server and the relayed service, against `git clone` from a local bare repo; memory (RSS) of the helper and the server
 * docs/GIT.md (using it, the three ways, security of each), STATS, CLIENT.md, OPS pitfalls, TECH_DEBT, README, DESIGN-3 §6 item 10, the Outcome
 
@@ -1420,6 +1461,210 @@ Four things are new:
 * **The steps run in a database of their own** (`git-svc`), apart from the `git` database's pushes.
 * **Keys are signed by the member's identity,** from their device file. A writer adds a read-only member's signed record.
 * **The service path is `("svc", "git")`,** one service per fs.
+
+## Step 10.7 in detail: FrodoKEM for keys at rest
+
+X-Wing (ML-KEM-768 + X25519) gains a third KEM, **FrodoKEM-976-SHAKE**, wherever a key is wrapped for later. Its security rests on plain LWE, with no ring or module structure. This is the European agencies' conservative pick, and the structured-lattice attack doesn't apply to it. An attacker must then break X-Wing *and* FrodoKEM.
+
+**What it covers:**
+* device keys (formats.md §7.1–§7.2)
+* device keyslots (§6, type 3)
+* service inboxes (§13.3)
+
+Suite 1 changes in place, since no deployed data needs compatibility.
+
+**Survey (this session):**
+* **The three uses of X-Wing:**
+  * `sig.rs`: `DeviceSecret`'s `kem`, and `DevicePublic` = identity ‖ `xwing_ek[1216]`
+  * `keyslot.rs`: `create_device` and the type-3 open
+  * `svc.rs`: `inbox_public`, `inbox_encaps` (the server's node, once per connection) and `inbox_decaps` (handlers)
+* **Callers:**
+  * zen-wasm `crypto.rs` and `integrity.rs`
+  * zen-client `fs.rs` (`init_for`, `add_device_slot`), `device.rs` and `integrity.rs`
+  * zen-server `svc/conn.rs`
+  * packages/client `fs.ts`
+  * the vectors (`crates/zen-core/src/vectors.rs` → `spec/test-vectors/*.json`)
+* **Where things are stored:**
+  * The ACL is one value (`pack("acl", v)`, `crates/zen-server/src/acl.rs:346`), and so is the fs header (`pack("hdr", fs)`, `/v1/fs/header/put`).
+  * FoundationDB caps a value at 100,000 B (zen-store's conformance tests write exactly that).
+  * The device registry (`/v1/devices/register|get`, `crates/zen-server/src/integrity.rs:243`) keeps each certificate in a value of its own.
+  * A connection record (`pack("rc", …)`, keyspace.md §3.9) is a value of its own.
+* **The crate:** RustCrypto `frodo-kem` 0.2.0, from the same KEMs repo as `ml-kem` and `sntrup-kem`. It is pure Rust. Its README lists FrodoKEM-976-SHAKE as passing, and its CONFORMANCE.md reviews it against ISO/IEC 18033-2 Amd 2:2026, the salted FrodoKEM. It has `FromSeed::from_seed` and `encapsulate_with_rng`.
+
+### 1. Spike (scratchpad, logged here before any code)
+
+* **The crate:**
+  * the KATs for FrodoKEM-976-SHAKE pass
+  * it builds for `wasm32-unknown-unknown`, with no default features but `frodo976shake`
+  * log the exact sizes: public key, ciphertext with its salt, shared secret, the seed's length
+* **Timings:** keygen from seed, encaps and decaps, in Rust and in Node through the wasm. Also the growth of `zen_wasm_bg.wasm` and of the server binary.
+* **SHAKE, not AES:** wasm has no AES instructions, and a table AES is slow and not constant-time. Measure the AES variant once, natively, for the log only.
+* **The FDB value limit:** confirm it applies to the ACL and the header with the FDB store's conformance test. This decides the storage below and `TD-ACL-VALUE`.
+
+### 2. `spec:` commit (formats.md §6, §7, §13.3; api.md §4.4, §15.2; keyspace.md; svc.md §2; suites.md; labels.md; TECH_DEBT)
+
+* **The combined KEM** (a new formats.md §7.6, "X-Wing + FrodoKEM"):
+
+  ```
+  (ct_x, ss_x) = X-Wing.Encaps(ek_x)
+  (ct_f, ss_f) = FrodoKEM-976-SHAKE.Encaps(ek_f)
+  secret = KDF("zen/v1/kem-combine", ss_x ‖ ss_f, BLAKE3(ct_x) ‖ BLAKE3(ct_f) ‖ FP(ek_f))
+  ```
+
+  Each KEM is IND-CCA on its own; hashing both ciphertexts in makes the pair IND-CCA if either holds. The KDF's output replaces the X-Wing secret wherever that was used.
+* **Device keys:**
+  * A device secret derives `FrodoKEM seed = XOF("zen/v1/device-kem-frodo", secret)`, at the seed length the spike logs.
+  * The device public becomes `public identity ‖ xwing_ek[1216] ‖ frodo_fp[32]`, 3,234 B, with `frodo_fp = FP(frodo_ek)`. So the certificate, and with it the ACL, grows by only 32 B.
+* **The Frodo public key, beside the certificate:**
+  * A new `POST /v1/devices/kem {device, kem}`, stored at `pack("dkem", device_fp)`.
+  * It is accepted only when `FP(kem)` equals the `frodo_fp` of that device's certificate, in the ACL or the registry. That makes it self-authenticating, so any member may upload it: a device for itself, or an admin for a device listed in the ACL.
+  * `devices/get` returns `kem` with each device.
+* **Device keyslots (type 3):**
+  * The params become `recipient_fp[32] ‖ xwing_ct[1120] ‖ frodo_ct_fp[32]`, 1,316 B in all. The KEK's secret is the combined KEM's.
+  * The Frodo ciphertext is a **header extra**, stored at `pack("hdrx", fs, fp)`.
+  * `header/put` gains `extras: [bytes]` to add and `drop: [fp]` to remove, applied in the header's transaction, with at most 256 per fs.
+  * A new `header/extra {fs, fp} → bytes`.
+  * A device reads only its own extra.
+  * **What the server can do with an extra:** withhold one, which is a denial of service, the same as dropping a slot. A tampered extra fails its fp, so it can't open the slot.
+* **Inboxes:**
+  * The service's `inbox` public key is `xwing_pk ‖ frodo_ek`, about 16.8 KB.
+  * svc.md §2 gains `inbox_file`, a path to the binary key, since 33 KB of hex in TOML is unwieldy. The hex form stays allowed.
+  * The connection record's `inbox` becomes `{v: 2, ct: xwing_ct ‖ frodo_ct}`, about 16.9 KB, in its own value.
+* **suites.md:**
+  * The post-quantum table: keys at rest are now "X-Wing + FrodoKEM-976 (plain LWE)".
+  * A paragraph on the 2026 structured-lattice result, and why FrodoKEM.
+* **labels.md:** `zen/v1/kem-combine` and `zen/v1/device-kem-frodo`.
+* **TECH_DEBT:**
+  * `TD-ACL-VALUE`: the ACL is one value, capped by FDB at 100,000 B, which is about 14 device certificates in the ACL. The fix would be the ACL split across values, or devices in the registry only.
+  * `TD-HEADER-VALUE`: the header is one value, capped at about 70 device slots.
+
+### 3. Code (`core:`, `server:`, `client:` commits, as the repo's prefixes)
+
+* **zen-core:**
+  * the `frodo-kem` dependency (`frodo976shake` only)
+  * `kem.rs`, the combined KEM: `HybridEk`, `HybridDk` from a seed, `encaps` and `decaps`
+  * `sig.rs`: `DevicePublic.frodo_fp`, and `DeviceSecret`'s Frodo key
+  * `keyslot.rs`: `create_device` takes the Frodo key and returns the slot and the extra; the type-3 open takes the extra
+  * `svc.rs`: the inbox functions on the combined key
+  * `labels.rs`
+  * `vectors.rs`, with the vectors regenerated (`keyslots.json`, `svc.json`, the device vectors)
+* **zen-server:**
+  * `devices/kem` and the `kem` field in `devices/get`
+  * the header's `extras`, `drop` and `header/extra`
+  * `svc/conn.rs`'s encapsulation per connection
+  * `inbox_file`
+* **zen-client (Rust) and zen-wasm:** device creation uploads `kem`, `init_for` and `add_device_slot` fetch the `kem` and check it, and unlock fetches the slot's extra.
+* **packages/client** (`fs.ts`, the device and vault code): the same flows in TS.
+* **@zen/svc:** handlers decapsulate the v2 inbox.
+
+### Tests
+
+* **Unit:**
+  * the combined KEM round-trips
+  * a wrong `ct_f`, `ct_x` or `ek_f` gives another secret, so the slot fails to open
+  * the seed derivation is deterministic
+* **Vectors:** regenerated, and checked by Rust (`crates/zen-core/tests/vectors.rs`) and by TS.
+* **Server:**
+  * `devices/kem` refuses a key whose FP doesn't match, and a device it doesn't know
+  * `header/put`'s extras and `drop` are atomic with the header
+  * more than 256 extras returns 429
+* **End to end:**
+  * a new device is enrolled, an admin adds its slot, and it unlocks
+  * an extra withheld or tampered with makes the unlock fail with a clear error
+  * a relayed service's sealed input still opens: echo's SSH takeover tests, and git's relay tests, with an inbox configured
+* **Negative controls,** each run once and restored, each failing its test:
+  1. the combiner leaving out `ss_f`: the vector test, and the wrong-`ct_f` unit test
+  2. the server not checking the kem's FP: the server test
+  3. the slot open not checking the extra's fp: the tampered-extra test
+  4. the inbox using X-Wing alone: the vector and the handler test
+
+### Docs (`docs:` commit)
+
+* suites.md's table (in the `spec:` commit)
+* **docs/STATS.md:**
+  * the sizes: device public, slot plus extra, inbox, connection record
+  * the costs: keygen, encaps and decaps in Rust and wasm, the server's cost per accepted connection, the wasm's growth
+* **OPS.md:** `inbox_file`, and the ACL's and the header's value limits
+* **CLIENT.md:** device enrollment uploads its kem
+* the log
+
+### Verification
+
+* fmt and clippy `-D warnings` on the touched crates (default, `--no-default-features`, `--all-features`, and wasm32 for zen-wasm)
+* `cargo test` on zen-core, zen-server and zen-client
+* `scripts/build-wasm.sh`; `npm run check`
+* `npx vitest run` of packages/client, packages/svc, packages/git and apps/echo, 3×; then the full suite once
+* CI green on both runs
+
+**Defaults chosen (overridable):**
+* **FrodoKEM-976-SHAKE** (NIST level 3, as ML-KEM-768), salted (ISO), not eFrodoKEM: device and inbox keys are static and receive many encapsulations.
+* **Added to X-Wing, not replacing it.**
+* **Keys and ciphertexts beside the ACL and the header,** named by their hash, because of the 100,000 B value limit.
+* **Suite 1 changed in place** (no deployed data).
+
+## Step 10.8 in detail: SLH-DSA on the trust roots
+
+**Why scoped:** a signature is attacked when it is used, not by recording, so a broken signature can be replaced later by re-signing. What can't be re-signed easily is the **long-lived chains that clients pin**:
+* the ACL (the membership log, every version kept)
+* signed fs headers
+
+So these, and only these, gain a third, hash-based half: **SLH-DSA**, in one of NIST SP 800-230's smaller parameter sets for limited signing, at level 1 with SHAKE. The user chose these over FIPS 205's SHAKE-128s, whose signatures are 7,856 B. The sets allow at most 2^24 signatures per key, which suits keys that sign only ACL and header versions. Its security rests only on hash functions.
+
+**What stays as now:**
+* Device-level signatures: commits, checkpoints, sessions, events and db roots stay Ed25519 + ML-DSA-65. They are frequent, and SLH-DSA's 7.9 KB and slow signing would cost on every one.
+* Device certificates do too. They are re-issuable, and inside the ACL they are covered by the ACL's own signature. They add 7.9 KB each to an ACL that is already near its value limit.
+
+### 1. Spike (scratchpad, logged here)
+
+* **SP 800-230's status and its level-1 SHAKE sets:** final, or still the April 2026 draft? Log each set's parameters (n, h, d, h′, a, k, w), its signature size, and NIST's vectors if there are any.
+* **The crate:** RustCrypto `slh-dsa` 0.2.0 has only FIPS 205's twelve sets, and its parameter traits (`WotsParams`, `XmssParams`, `HypertreeParams`, `ForsParams`) are crate-private, so a new set can't be defined from outside. Check a newer release and upstream's issues and PRs for SP 800-230. Its KATs pass, and it builds for wasm32.
+* **The choice, in this order:**
+  1. **A release with the sets:** use it.
+  2. **Otherwise, a patch of the sets' type parameters** (`Shake<N, M>` plus the four trait impls), if every chosen set keeps FIPS 205's w = 16. Use it through `[patch.crates-io]` pinned to a commit, checked against NIST's vectors, and offered upstream as a PR. TECH_DEBT `TD-SLH-DSA-PATCH` drops it once a release has the sets.
+  3. **Otherwise** (another w, which the crate's WOTS+ fixes at 16, no vectors, or the sets withdrawn): use SHAKE-128s for now, and add a TECH_DEBT entry to switch. The log says why.
+* **Of the allowed sets,** the smallest signature whose signing in Node's wasm takes at most about 5 s.
+* **Timings:** keygen, signing and verifying in Rust and in Node's wasm, for the chosen set and for SHAKE-128s.
+* **The signature budget:** a key's trust-root signatures are at most the ACL versions plus the header versions it signs. The spike computes the bound from the server's limits, and the `spec:` commit caps the chains so that it stays under 2^24: ACL versions at most 2^22, and header versions per fs at most 2^22 divided by the configured fs count.
+
+### 2. `spec:` commit (formats.md §7, §9.2, §12.1; labels.md; suites.md)
+
+* **The public identity** gains `slh_pk[32]`: `format ‖ suite ‖ ed25519_pk ‖ ml-dsa-65_vk ‖ slh_pk`, 2,018 B. Its key is derived from the identity seed with `KDF("zen/v1/sig-slh-dsa", seed, "")`, expanded to SK.seed ‖ SK.prf ‖ PK.seed.
+* **A trust-root signature** (purposes `acl` and `fs-header`) is `hybrid signature ‖ SLH-DSA.Sign(SM)`. FIPS 205's deterministic variant, with an empty context. All three halves must verify.
+* **Other purposes are unchanged.**
+* **labels.md:** the derivation label, and which purposes are trust roots.
+* **suites.md:** the table's row for the trust roots.
+
+### 3. Code
+
+* **zen-core:**
+  * `sig.rs`: the SLH key in `SigningIdentity` and `PublicIdentity`
+  * `sign` and `verify` take the third half for the trust-root purposes
+  * the vectors regenerated
+* **zen-server:** ACL acceptance (§9.3 rule 2) and header verification check it.
+* **zen-client and packages/client:** ACL updates and header signing.
+* **zen-wasm:** the same, through the wasm.
+
+### Tests and controls
+
+* **Unit:**
+  * the third half verifies
+  * a signature with a broken SLH half is refused, and so is one without the half
+  * device purposes refuse a third half
+* **The server:** an ACL version signed without the SLH half is refused.
+* **End to end:**
+  * the ACL chain is walked
+  * a signed header is pinned
+  * the existing integrity tests pass
+* **Negative controls:**
+  1. the SLH half not checked: the broken-half test
+  2. the trust-root purposes not requiring it: the server's ACL test
+* **STATS:** the ACL version's growth (+7.9 KB, once per version), and the signing time an admin sees.
+
+**Defaults chosen (overridable):**
+* SLH-DSA on `acl` and `fs-header` only.
+* SP 800-230's level-1 SHAKE set with the smallest signature that signs in at most about 5 s in the wasm. The fallback is FIPS 205's SHAKE-128s, as the spike's order says.
+* The chains are capped so that a key never signs 2^24 times. A server refuses an ACL or header version past its cap (409).
+* Every identity carries the 32-byte SLH key, used only for these purposes.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
