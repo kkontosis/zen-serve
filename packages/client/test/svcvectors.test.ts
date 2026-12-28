@@ -86,7 +86,12 @@ describe('svc.json', () => {
     const k = svcKeys();
     const seed = fromHex(i.seed);
     expect(hex(zw.inboxPublic(seed))).toBe(i.public);
-    const key = zw.InboxKey.decaps(seed, fromHex(i.ct), k.fsId, k.id, conn);
+    const inbox = zw.InboxSecret.fromSeed(seed);
+    expect(hex(inbox.public)).toBe(i.public);
+    // X-Wing's public key and ciphertext, then FrodoKEM's (formats.md §13.3).
+    expect(inbox.public.length).toBe(1216 + 15632);
+    expect(fromHex(i.ct).length).toBe(1120 + 15792);
+    const key = inbox.decaps(fromHex(i.ct), k.fsId, k.id, conn);
     let next = 0n;
     for (const c of i.chunks) {
       const off = BigInt(c.off);
@@ -100,18 +105,21 @@ describe('svc.json', () => {
     expect(() => key.openChunk(1n, c0)).toThrow('decrypt');
     c0[0] = c0[0]! ^ 1;
     expect(() => key.openChunk(0n, c0)).toThrow('decrypt');
-    const other = zw.InboxKey.decaps(seed, fromHex(i.ct), k.fsId, k.id, new Uint8Array(16));
+    const other = inbox.decaps(fromHex(i.ct), k.fsId, k.id, new Uint8Array(16));
     expect(() => other.openChunk(0n, fromHex(i.chunks[0].sealed))).toThrow('decrypt');
-    expect(() => zw.InboxKey.decaps(seed, fromHex(i.ct).subarray(1), k.fsId, k.id, conn)).toThrow(
-      'format',
-    );
+    expect(() => inbox.decaps(fromHex(i.ct).subarray(1), k.fsId, k.id, conn)).toThrow('format');
+    // A flipped bit in FrodoKEM's ciphertext gives another key.
+    const ctf = fromHex(i.ct);
+    ctf[ctf.length - 1] = ctf[ctf.length - 1]! ^ 1;
+    const flipped = inbox.decaps(ctf, k.fsId, k.id, conn);
+    expect(() => flipped.openChunk(0n, fromHex(i.chunks[0].sealed))).toThrow('decrypt');
     // The node's side: what it seals, the handler opens.
     const node = zw.InboxKey.encaps(fromHex(i.public), k.fsId, k.id, conn);
     const sealed = node.sealChunk(5n, enc.encode('hi'));
     expect(sealed.length).toBe(2 + 16);
-    const mine = zw.InboxKey.decaps(seed, node.ct!, k.fsId, k.id, conn);
+    const mine = inbox.decaps(node.ct!, k.fsId, k.id, conn);
     expect(new TextDecoder().decode(mine.openChunk(5n, sealed))).toBe('hi');
-    for (const x of [key, other, node, mine]) x.free();
+    for (const x of [key, other, flipped, node, mine, inbox]) x.free();
   });
 
   it('the svc request codecs round-trip', () => {

@@ -29,7 +29,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'zen-vault-'));
   const ufs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   await ufs.kv.set(['probe'], bytes.utf8('hello'));
   ufs.close();
   // testUser(1): the device seed is 32 × (1 ^ 0x80).

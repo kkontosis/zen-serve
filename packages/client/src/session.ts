@@ -2,12 +2,13 @@
 import type {
   Credential,
   DeviceInfo,
+  DeviceSecret,
   OriginState,
   SigningIdentity,
   Session as WireSession,
 } from '@zen/wasm';
 import { Acl } from './acl.js';
-import { randomBytes, utf8 } from './bytes.js';
+import { equal, randomBytes, utf8 } from './bytes.js';
 import type { Client, DeviceCredentials } from './client.js';
 import { TreeClock } from './clock.js';
 import { newDevice } from './devices.js';
@@ -174,11 +175,60 @@ export class Session {
   ): Promise<{ device: DeviceCredentials; fp: Uint8Array }> {
     const d = newDevice();
     const { cert, fp } = await this.approveDevice(d.devicePublic, identity);
+    await this.publishDeviceKem(d.secret);
     if (opts.vault) {
       await opts.vault.saveSigner({ identity: identity!, deviceSeed: d.seed, cert });
     }
     d.seed.fill(0);
     return { device: { identity: identity!.publicIdentity, device: d.secret, cert }, fp };
+  }
+
+  /**
+   * Publish a device's FrodoKEM public key (api.md §15.2), checked by the
+   * server against its certificate. A device does it at its first sign-in.
+   */
+  async publishDeviceKem(device: DeviceSecret): Promise<void> {
+    await this.putDeviceKem(device.fingerprint, device.frodoPublic);
+  }
+
+  /**
+   * Publish the FrodoKEM key another device sent (`kem`, for the device
+   * `fp`, in the ACL or registered): what an approving device does for a
+   * device that hasn't signed in yet. The server refuses a key its
+   * certificate doesn't name.
+   */
+  async putDeviceKem(fp: Uint8Array, kem: Uint8Array): Promise<void> {
+    await this.call('/v1/devices/kem/put', zw.encodeDeviceKem, zw.decodeEmpty, {
+      device: fp,
+      kem,
+    });
+  }
+
+  /**
+   * The FrodoKEM public keys of devices (their encoded public keys), in
+   * order, for their keyslots: `createDeviceSlot` checks each against its
+   * device's key. `no_kem` for a device that hasn't published one yet.
+   */
+  async deviceKems(devicePublics: Uint8Array[]): Promise<Uint8Array[]> {
+    const out: Uint8Array[] = [];
+    for (let i = 0; i < devicePublics.length; i += 64) {
+      const fps = devicePublics.slice(i, i + 64).map((d) => zw.fingerprint(d));
+      const r = await this.call('/v1/devices/kem/get', zw.encodeDevicesGet, zw.decodeDeviceKems, {
+        devices: fps,
+      });
+      for (const fp of fps) {
+        const k = r.kems.find((x) => equal(x.device, fp));
+        if (!k) {
+          throw new ZenError(
+            0,
+            'no_kem',
+            "the device hasn't published its FrodoKEM key (it does when it signs in)",
+          );
+        }
+        out.push(k.kem);
+      }
+    }
+    return out;
   }
 
   /** Registered devices (api.md §15.2), as the server reports them (unverified). */

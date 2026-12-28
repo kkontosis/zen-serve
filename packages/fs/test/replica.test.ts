@@ -28,7 +28,9 @@ let dir: string;
 beforeAll(async () => {
   // Small values: chunks of 1,984 bytes, 127 ids a page, about 55 chunks inline.
   w = await world({ limits: { max_value_bytes: 2048 } });
-  admin = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  admin = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   dir = await mkdtemp(join(tmpdir(), 'zen-replica-'));
 });
 afterAll(async () => {

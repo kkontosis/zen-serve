@@ -20,7 +20,7 @@ import { encodeMounts, MOUNTS_KEY, MOUNTS_STORE } from './start.js';
 
 /** The messages (sw.md §8). */
 export type EnrollMessage =
-  | { type: 'zen-enroll-hello'; devicePublic: Uint8Array; fp: Uint8Array }
+  | { type: 'zen-enroll-hello'; devicePublic: Uint8Array; fp: Uint8Array; kem: Uint8Array }
   | { type: 'zen-enroll-offer'; mounts: unknown }
   | { type: 'zen-enroll-accept' }
   | { type: 'zen-enroll-done'; cert: Uint8Array; identityPublic: Uint8Array }
@@ -197,6 +197,8 @@ export async function enrollPage(o: EnrollPageOptions): Promise<PageResult> {
           type: 'zen-enroll-hello',
           devicePublic: d.devicePublic,
           fp: d.fp,
+          // Its FrodoKEM key, for its keyslots: it hasn't signed in yet.
+          kem: d.secret.frodoPublic,
         } satisfies EnrollMessage,
         origin,
       );
@@ -271,6 +273,7 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
   return new Promise<Enrolled>((resolve, reject) => {
     let state: 'hello' | 'offered' | 'working' | 'done' | 'over' = 'hello';
     let devicePublic: Uint8Array | undefined;
+    let kem: Uint8Array | undefined;
     let fp: Uint8Array | undefined;
     let inAcl = false;
     const timer = setInterval(() => {
@@ -290,8 +293,9 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
       const m = e.data;
       if (!isMsg(m)) return;
       if (state === 'hello' && m.type === 'zen-enroll-hello') {
-        if (!(m.devicePublic instanceof Uint8Array)) return;
+        if (!(m.devicePublic instanceof Uint8Array) || !(m.kem instanceof Uint8Array)) return;
         devicePublic = m.devicePublic;
+        kem = m.kem;
         fp = zw.fingerprint(devicePublic);
         state = 'offered';
         post({ type: 'zen-enroll-offer', mounts });
@@ -303,7 +307,7 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
       }
       if (state === 'offered' && m.type === 'zen-enroll-accept') {
         state = 'working';
-        void approve(devicePublic!).then(
+        void approve(devicePublic!, kem!).then(
           (cert) => {
             if (state !== 'working') return;
             state = 'done';
@@ -319,9 +323,14 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
       if (state === 'done' && m.type === 'zen-enroll-saved') finish();
     };
 
-    async function approve(pub: Uint8Array): Promise<Uint8Array> {
-      const { cert } = await o.session.approveDevice(pub, o.identity);
-      for (const id of new Set(mounts.map((m) => m.fs))) await fsById.get(id)!.addDevice(pub);
+    async function approve(pub: Uint8Array, kem: Uint8Array): Promise<Uint8Array> {
+      const { cert, fp } = await o.session.approveDevice(pub, o.identity);
+      // Registered, so the server takes its FrodoKEM key (checked against the
+      // certificate), and later admins find it there.
+      await o.session.putDeviceKem(fp, kem);
+      for (const id of new Set(mounts.map((m) => m.fs))) {
+        await fsById.get(id)!.addDevice(pub, kem);
+      }
       if (o.admin) {
         const me = o.identity.fingerprint;
         await o.session.acl.update(o.admin, (doc) => {

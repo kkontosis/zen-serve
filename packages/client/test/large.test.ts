@@ -29,7 +29,9 @@ let w: World;
 let ufs: UnlockedFs;
 beforeAll(async () => {
   w = await world({ limits: { max_value_bytes: 2048, max_commit_bytes: 60_000 } });
-  ufs = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  ufs = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(() => w?.server.stop());
 
@@ -273,12 +275,18 @@ describe('the file-key policy (fs.md §4.2)', () => {
   let fs2: UnlockedFs;
   let t: Tree;
   beforeAll(async () => {
-    fs2 = await w.session.fs(2).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+    fs2 = await w.session
+      .fs(2)
+      .init((k) => [
+        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+      ]);
     t = fs2.tree(Tree.newId());
   });
 
   const rotate = async () => {
-    fs2 = await fs2.rotate((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+    fs2 = await fs2.rotate((k) => [
+      zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+    ]);
     t = fs2.tree(t.id);
   };
 

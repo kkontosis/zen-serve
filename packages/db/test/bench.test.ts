@@ -28,10 +28,14 @@ const lines: string[] = [];
 
 beforeAll(async () => {
   w = await world({ limits: { claim_ttl_ms: 1000 } });
-  fs = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  fs = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   const f2 = w.session.fs(2);
   await f2.integrity({ device: { device: w.admin.device, cert: w.admin.cert } });
-  afs = await f2.init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  afs = await f2.init((k) => [
+    zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+  ]);
 });
 afterAll(async () => {
   console.log(

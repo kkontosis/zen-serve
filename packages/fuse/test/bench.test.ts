@@ -115,7 +115,9 @@ describe.skipIf(!process.env.ZEN_BENCH || !canMount)('a large file through zen-m
       w = await world({ limits: { chunk_grace_secs: 5, sweep_interval_secs: 1 } });
       const u = await w.session
         .fs(1)
-        .init((k) => [zw.createDeviceSlot(k, w!.admin.device.devicePublic)]);
+        .init((k) => [
+          zw.createDeviceSlot(k, w!.admin.device.devicePublic, w!.admin.device.frodoPublic),
+        ]);
       const id = Tree.newId();
       await u.tree(id).mkdir(ROOT, '.keep');
       dir = await mkdtemp(join(tmpdir(), 'zen-bench-mount-'));

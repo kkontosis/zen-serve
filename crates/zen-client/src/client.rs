@@ -59,7 +59,14 @@ impl Client {
     /// this origin. The session signs in again on its own when it expires.
     pub async fn sign_in_device(&self, key: &DeviceKey) -> Result<Session> {
         let s = self.device_session(key).await?;
-        Session::new(self.clone(), s.token, s.device_fp, Some(key.clone())).await
+        let publish = s.device_kem == Some(false);
+        let session = Session::new(self.clone(), s.token, s.device_fp, Some(key.clone())).await?;
+        if publish {
+            // The server lacks the device's FrodoKEM key: publish it, so
+            // admins can make keyslots for the device (api.md §3.2, §15.2).
+            session.publish_device_kem(&key.device).await?;
+        }
+        Ok(session)
     }
 
     pub(crate) async fn device_session(&self, key: &DeviceKey) -> Result<zen_proto::Session> {

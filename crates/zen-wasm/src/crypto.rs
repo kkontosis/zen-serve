@@ -922,6 +922,36 @@ pub fn inbox_public(seed: &[u8]) -> R<Vec<u8>> {
     Ok(svc::inbox_public(&arr(seed)?))
 }
 
+/// An inbox's decapsulation keys, X-Wing's and FrodoKEM's, from its seed
+/// (formats.md §13.3). Secret. Made once per handler: FrodoKEM's key
+/// generation takes milliseconds.
+#[wasm_bindgen]
+pub struct InboxSecret(svc::InboxSecret);
+
+#[wasm_bindgen]
+impl InboxSecret {
+    /// The keys of a 32-byte seed.
+    #[wasm_bindgen(js_name = fromSeed)]
+    pub fn from_seed(seed: &[u8]) -> R<InboxSecret> {
+        Ok(InboxSecret(svc::InboxSecret::from_seed(&arr(seed)?)))
+    }
+
+    /// The public key, what goes in the service's `inbox`.
+    #[wasm_bindgen(getter)]
+    pub fn public(&self) -> Vec<u8> {
+        self.0.public()
+    }
+
+    /// Decapsulate a claim's `inbox_ct`.
+    pub fn decaps(&self, ct: &[u8], fs_id: u32, svc: &[u8], conn: &[u8]) -> R<InboxKey> {
+        let key = self
+            .0
+            .decaps(ct, fs_id, svc, &conn_id(conn)?)
+            .map_err(core_err)?;
+        Ok(InboxKey { key, ct: None })
+    }
+}
+
 /// The key of one connection's sealed input (spec/svc.md §9). Secret.
 #[wasm_bindgen]
 pub struct InboxKey {
@@ -931,13 +961,6 @@ pub struct InboxKey {
 
 #[wasm_bindgen]
 impl InboxKey {
-    /// Decapsulate a claim's `inbox_ct` with the inbox seed.
-    pub fn decaps(seed: &[u8], ct: &[u8], fs_id: u32, svc: &[u8], conn: &[u8]) -> R<InboxKey> {
-        let key =
-            svc::inbox_decaps(&arr(seed)?, ct, fs_id, svc, &conn_id(conn)?).map_err(core_err)?;
-        Ok(InboxKey { key, ct: None })
-    }
-
     /// Encapsulate to an inbox public key, as the owning node does (for
     /// tests); the ciphertext is `ct`.
     pub fn encaps(public: &[u8], fs_id: u32, svc: &[u8], conn: &[u8]) -> R<InboxKey> {
@@ -1000,11 +1023,15 @@ pub fn create_recovery_slot(keys: &FsKeys) -> R<JsValue> {
     Ok(o.into())
 }
 
-/// A device keyslot (type 3) for an encoded device public key.
+/// A device keyslot (type 3) for an encoded device public key and its
+/// FrodoKEM public key (`/v1/devices/kem/get`), which must be the one its
+/// certificate names. The slot is in its full form, with its extra
+/// (formats.md §12.2).
 #[wasm_bindgen(js_name = createDeviceSlot)]
-pub fn create_device_slot(keys: &FsKeys, device_public: &[u8]) -> R<Vec<u8>> {
+pub fn create_device_slot(keys: &FsKeys, device_public: &[u8], frodo_public: &[u8]) -> R<Vec<u8>> {
     let dev = sig::DevicePublic::decode(device_public).map_err(core_err)?;
-    keyslot::create_device(&keys.0, &dev, &mut OsRng).map_err(core_err)
+    let frodo = zen_core::kem::FrodoPublic::decode(frodo_public).map_err(core_err)?;
+    keyslot::create_device(&keys.0, &dev, &frodo, &mut OsRng).map_err(core_err)
 }
 
 /// A WebAuthn PRF keyslot (type 4).
@@ -1207,7 +1234,26 @@ impl FsHeader {
         Ok(())
     }
 
-    /// The keyslots, in order.
+    /// The extras of the device slots held in full form, to send with the
+    /// header (formats.md §12.2).
+    pub fn extras(&self) -> Vec<js_sys::Uint8Array> {
+        self.0
+            .extras()
+            .iter()
+            .map(|e| js_sys::Uint8Array::from(&e[..]))
+            .collect()
+    }
+
+    /// Attach extras (`header/get`'s) to the device slots they belong to;
+    /// returns how many were attached.
+    #[wasm_bindgen(js_name = attachExtras)]
+    pub fn attach_extras(&mut self, extras: Vec<js_sys::Uint8Array>) -> usize {
+        let extras: Vec<Vec<u8>> = extras.iter().map(|e| e.to_vec()).collect();
+        self.0.attach_extras(&extras)
+    }
+
+    /// The keyslots, in order (device slots in full form once their extras
+    /// are attached).
     pub fn slots(&self) -> Vec<js_sys::Uint8Array> {
         self.0
             .slots
@@ -1335,10 +1381,18 @@ impl DeviceSecret {
         Ok(DeviceSecret(sig::DeviceSecret::from_seed(&s)))
     }
 
-    /// The encoded device public key (identity and X-Wing key).
+    /// The encoded device public key (identity, X-Wing key and the
+    /// FrodoKEM key's fingerprint).
     #[wasm_bindgen(getter, js_name = devicePublic)]
     pub fn device_public(&self) -> Vec<u8> {
         self.0.public().encode()
+    }
+
+    /// The device's FrodoKEM public key (15,632 bytes), published with
+    /// `/v1/devices/kem/put`.
+    #[wasm_bindgen(getter, js_name = frodoPublic)]
+    pub fn frodo_public(&self) -> Vec<u8> {
+        self.0.frodo_public().to_vec()
     }
 
     /// The device fingerprint.

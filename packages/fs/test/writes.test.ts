@@ -24,7 +24,9 @@ let admin: UnlockedFs;
 beforeAll(async () => {
   // Small values: chunks of 1,984 bytes, 127 ids a page.
   w = await world({ limits: { max_value_bytes: 2048 } });
-  admin = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  admin = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(() => w?.server.stop());
 
@@ -491,7 +493,9 @@ describe('a queued edit past the horizon', () => {
     w2 = await world({ limits: { crdt_horizon_secs: 1 } });
     fs2 = await w2.session
       .fs(1)
-      .init((k) => [zw.createDeviceSlot(k, w2.admin.device.devicePublic)]);
+      .init((k) => [
+        zw.createDeviceSlot(k, w2.admin.device.devicePublic, w2.admin.device.frodoPublic),
+      ]);
   });
   afterAll(() => w2?.server.stop());
 

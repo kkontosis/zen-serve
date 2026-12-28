@@ -40,7 +40,9 @@ const files = new Map<string, Uint8Array>();
 
 beforeAll(async () => {
   w = await world();
-  admin = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  admin = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   tree = Tree.newId();
   const t = admin.tree(tree);
   const site = await t.mkdir(ROOT, 'site');

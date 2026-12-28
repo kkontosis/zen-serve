@@ -165,15 +165,29 @@ async fn headers_keyslots_and_epochs() {
     let e = c.fs(1).unlock_device(&carol.device).await.err().unwrap();
     assert!(e.is("no_slot"), "{e}");
 
+    // The slot holds its extra on the server: the stored header carries
+    // the compact slot, and only bob's session gets bob's extra.
+    let compact = zen_core::header::FsHeader::decode(&u.stored().bytes).unwrap();
+    assert!(compact.extras().is_empty());
+    assert_eq!(ub.stored().header.extras().len(), 1);
+    // A device that never signed in has no FrodoKEM key to wrap to.
+    let dave = key(4);
+    let e = u.add_device_slot(&dave.public()).await.err().unwrap();
+    assert!(e.is("no_kem"), "{e}");
+
     // Rotation: epoch-0 values still open, new ones seal in epoch 1.
+    let devices = [admin.public(), bob.public()];
+    let kems = a.device_kems(&devices).await.unwrap();
     let u1 = u
         .rotate(|keys| {
-            [admin.public(), bob.public()]
+            devices
                 .iter()
-                .map(|d| {
+                .zip(&kems)
+                .map(|(d, f)| {
                     Ok(zen_core::keyslot::create_device(
                         keys,
                         d,
+                        f,
                         &mut zen_core::rng::OsRng,
                     )?)
                 })

@@ -1304,7 +1304,7 @@ impl Integrity {
         }
         let stale = std::mem::take(&mut self.lock().header_stale);
         if stale {
-            crate::fs::read_header(&self.0.session, self.0.fs, Some(self)).await?;
+            crate::fs::read_header(&self.0.session, self.0.fs, Some(self), None).await?;
         }
         Ok(())
     }
@@ -1387,7 +1387,7 @@ impl Integrity {
                 let mut st = self.lock();
                 self.keep_header(&mut st, h)?;
             }
-            crate::fs::read_header(&self.0.session, self.0.fs, Some(self)).await?;
+            crate::fs::read_header(&self.0.session, self.0.fs, Some(self), None).await?;
         }
         Ok(())
     }

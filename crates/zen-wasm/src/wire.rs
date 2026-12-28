@@ -152,6 +152,8 @@ wire_fns! {
     zen_proto::DeviceRegistered => "DeviceRegistered", encode_device_registered, decode_device_registered, "encodeDeviceRegistered", "decodeDeviceRegistered";
     zen_proto::DevicesGet => "DevicesGet", encode_devices_get, decode_devices_get, "encodeDevicesGet", "decodeDevicesGet";
     zen_proto::DeviceList => "DeviceList", encode_device_list, decode_device_list, "encodeDeviceList", "decodeDeviceList";
+    zen_proto::DeviceKem => "DeviceKem", encode_device_kem, decode_device_kem, "encodeDeviceKem", "decodeDeviceKem";
+    zen_proto::DeviceKems => "DeviceKems", encode_device_kems, decode_device_kems, "encodeDeviceKems", "decodeDeviceKems";
     zen_proto::NamedLeasePut => "NamedLeasePut", encode_named_lease_put, decode_named_lease_put, "encodeNamedLeasePut", "decodeNamedLeasePut";
     zen_proto::NamedLease => "NamedLease", encode_named_lease, decode_named_lease, "encodeNamedLease", "decodeNamedLease";
     zen_proto::Frame => "Frame", encode_frame, decode_frame, "encodeFrame", "decodeFrame";

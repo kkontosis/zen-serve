@@ -89,7 +89,10 @@ export class GitWorld {
     const { w, dir } = this;
     // The fs gets a device keyslot per member (git.md §1), and the topic grants (§10).
     const ufs = await w.admin.fs(1).unlock({ passphrase: w.passphrase });
-    for (const [i] of o.users.entries()) await ufs.addDevice(testUser(i + 2).device.devicePublic);
+    for (const [i] of o.users.entries()) {
+      const d = testUser(i + 2).device;
+      await ufs.addDevice(d.devicePublic, d.frodoPublic);
+    }
     await setupGrants(
       w.admin,
       testUser(1).identity,

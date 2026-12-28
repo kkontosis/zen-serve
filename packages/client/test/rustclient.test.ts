@@ -84,8 +84,8 @@ async function setup(): Promise<Env> {
   const integ = await fs.integrity({ device: { device: w.admin.device, cert: w.admin.cert } });
   const u = await fs.init(
     (k) => [
-      zw.createDeviceSlot(k, w.admin.device.devicePublic),
-      zw.createDeviceSlot(k, device.devicePublic),
+      zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+      zw.createDeviceSlot(k, device.devicePublic, device.frodoPublic),
     ],
     { signed: true },
   );
