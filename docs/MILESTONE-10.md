@@ -515,6 +515,47 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     3. **The combiner's KDF key is `ss_x`** (the KDF takes 32 bytes), with `ss_f ‖ FP(ct_x) ‖ FP(ct_f) ‖ FP(ek_f)` as its info. The ciphertexts are hashed with `FP`, as `frodo_ct_fp` is.
     4. **`XOF88(label, key)`** is defined: BLAKE3's extended output in `derive_key` mode. The inbox's Frodo seed comes from its 32-byte seed by the label `zen/v1/svc-inbox-frodo`, so handlers still keep one 32-byte seed.
     5. **The ACL limit is about 13 devices** with certificates in the ACL (6,651 B each, with the identities), not 14.
+  * **Committed:** `spec:` b5d4aef and 8b48b0b, `core:` 3ee0aa9, `server:` 4c36db1, `client:` 35556a7 and f5d42a6.
+    * **zen-core:** `kem.rs` (the combined KEM, `XOF88`), the device secret's lazy Frodo key, type-3 slots with their extra (`join_extra`, `device_extra`, `device_extra_fp`), the header's `extras()`, `attach_extras()` and `device_slots()`, and `InboxSecret`/`InboxPublic`. The vectors were regenerated.
+    * **zen-server:**
+      * the header put reconciles extras: what's sent must be 15,792 B and named; every named fp must be sent or already stored; the rest is cleared
+      * `header/get {fs, device}` returns that device's extras
+      * `devices/kem/put` and `devices/kem/get` (at most 64)
+      * the device sign-in's `device_kem`
+      * the inbox `{v: 2}`, with the encapsulation in `spawn_blocking`
+      * `inbox_file`
+      * header/put's body limit is 8 MiB
+    * **The clients** (Rust, wasm, TS):
+      * a device publishes its key at its first sign-in, and `enrollDevice` publishes the new device's
+      * `addDevice` and `add_device_slot` fetch the key (`no_kem` without one)
+      * unlock fetches the device's extras, and the offline copy keeps them
+      * a missing or altered extra is `no_extra` in TS
+      * the service worker's enrollment sends the new device's key with its public key
+  * **Changes from the plan:**
+    1. **A missing or altered extra is a parameter error before decapsulation, not a decryption failure.** The TS client then says `no_extra`, not a generic `decrypt`.
+    2. **The first try of negative control 3 passed its test.** Without the open's fp check, a tampered extra still failed, as a decryption error: the combined secret hashes `FP(ct_f)`, and FrodoKEM's implicit rejection gives a wrong `ss_f`. So the test couldn't tell the check from the secret. With change 1 the check has an error of its own, which the test now expects. `join_extra`'s check, which the header uses to attach extras, was then removed as a control of its own (below).
+  * **Tests:**
+    * zen-core: the combined KEM's unit tests, `combine_binds_every_input` among them; the device-slot tests (sizes, a wrong Frodo key, compact, tampered, swapped, `join_extra`, the header's extras); the vectors
+    * zen-server: `header_extras_follow_the_slots` and `device_kems` (tests/integrity.rs)
+    * zen-client: compact slots, extras, `no_kem`, a rotation with keys
+    * TS: `frodokem.test.ts` (4: publish at sign-in, enrollment publishes, a withheld and a tampered extra give `no_extra`, the offline copy keeps extras), and svcvectors' `InboxSecret` (sizes, a flipped Frodo ciphertext)
+  * **Negative controls,** each run once and restored (the sources compared clean after):
+    1. the combiner without `ss_f`: `keyslot_vectors`, `svc_vectors`, `committed_vectors_match_generator` and `combine_binds_every_input` failed. The wrong-`ct_f` unit test alone didn't fail (`FP(ct_f)` still changes the secret), which is why `combine_binds_every_input` was added.
+    2. the server not checking the kem's fp: `device_kems` failed.
+    3. the slot open not checking the extra's fp: `keyslots_reject_wrong_secrets` failed. With `join_extra`'s check removed too, the same test and `frodokem.test.ts`'s tampered extra failed.
+    4. the inbox on X-Wing alone: `svc_vectors_open_from_files` and `committed_vectors_match_generator` failed.
+  * **Checks:**
+    * fmt; clippy `-D warnings` (the workspace with all features and default, `--no-default-features`, and wasm32 for zen-wasm and zen-core)
+    * `cargo test` green on zen-core, zen-server (16 test files) and zen-client
+    * `scripts/build-wasm.sh`; `npm run check`
+    * `npx vitest run packages/client packages/svc packages/git apps/echo` 3×: 329 passed, 11 skipped each time
+    * **The full `npx vitest run`'s first run failed one test of mine:** `packages/sw/test/enroll.test.ts`'s "the app ignores other origins and other windows" sent a hello without the new `kem`, which the app now ignores. Its hello now carries the key, and a keyless hello from the popup is checked to be ignored too. The second full run: 751 passed, 23 skipped.
+  * **Measured** (STATS §5.9, this 4-core 2.3 GHz Xeon, three runs each):
+    * A device slot takes 5.1 ms to make or open natively, and 14 ms in the wasm (it was 0.75 ms with X-Wing alone).
+    * An inbox encapsulation is 5.1 ms per connection on the owning node.
+    * `zen_wasm_bg.wasm` is 2.92 MB, 785 KB gzipped (2.86 MB and 763 KB at b5d4aef).
+    * The release server is 10.43 MB (10.32 MB at b5d4aef).
+  * **`docs:`:** STATS §1.3 (the value limits), §4, §4.1, §5.2 and a new §5.9; CLIENT.md (device slots and their extras, `addDevice(pub, kem?)`, `no_kem`, `no_extra`, the inbox's keys and `inbox_file`, enrollment); spec/OPS.md §10 (FrodoKEM pitfalls); this log.
 
 ## Steps (one PR each; each planned in detail before it starts)
 

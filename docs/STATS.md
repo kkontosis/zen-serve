@@ -51,6 +51,7 @@ Small files are dominated by the ~650 B per-file metadata; large files cost almo
   * An inline version-2 file still tops out at about 175 MiB: 32 B per chunk within `max_value_bytes` = 90,000.
 * **Page costs.** A page is one value of `4 + 16n` bytes (fixed) or `4 + 20n` (CDC), plus one reference-count add per chunk when first uploaded. A version that appends to or edits a file takes over every page it doesn't touch (§2).
 * A commit carries at most `max_commit_bytes` = 8 MB, so a large file is uploaded over several commits (spec/fs.md §4.1).
+* **The ACL and an fs header are each one stored value,** at most 100,000 B on FoundationDB (measured with FDB 7.3.79: 100,000 B commits, 100,001 B is refused at commit). So the ACL holds about **13 devices** with their certificates in it (6,651 B each with the identities), and a header about **70 device slots** (1,316 B each; their FrodoKEM extras are stored beside it). TD-ACL-VALUE, TD-HEADER-VALUE.
 
 ## 2. Do updates explode the disk?
 
@@ -95,7 +96,7 @@ All of it is done by the **sweeper**, every `sweep_interval_secs` (60 s), on eve
 
 | Build | Size |
 |---|---|
-| default (ring TLS provider) | **8.1 MB** |
+| default (ring TLS provider) | **8.1 MB** (10.43 MB at milestone 10 step 10.7, of which FrodoKEM is +114 KB over 10.32 MB just before it) |
 | pure Rust (`--no-default-features`) | 7.7 MB |
 | pure Rust, no C at all (`--no-default-features --features pure`) | 7.7 MB |
 | FoundationDB (`--features fdb`, ring) | 8.5 MB |
@@ -117,7 +118,7 @@ Of that, `fdbserver` is 99 MB, `libfdb_c.so` 24 MB and `fdbcli` 27 MB; the backu
 
 | Artifact | Size |
 |---|---|
-| `zen_wasm_bg.wasm` (release, LTO, no wasm-opt) | **2.42 MB**, 645 KB gzipped at milestone 5.5 step 8 (2.14 MB at milestone 5, 1.86 MB at milestone 4; the growth is zen-db's keyed primitives, CRDT rows and paged files, then the svc seals and request codecs) |
+| `zen_wasm_bg.wasm` (release, LTO, no wasm-opt) | **2.92 MB**, 785 KB gzipped at milestone 10 step 10.7, with FrodoKEM-976 (2.86 MB and 763 KB just before it; 2.42 MB and 645 KB at milestone 5.5 step 8, 2.14 MB at milestone 5, 1.86 MB at milestone 4; the growth is zen-db's keyed primitives, CRDT rows and paged files, then the svc seals and request codecs) |
 | WASM JS glue and declarations | 311 KB and 109 KB |
 | `zen_svc_wasm_bg.wasm` (`@zen/svc-wasm`, the TLS and SSH engines: rustls, the RustCrypto provider and zen-svc's SSH; release, no wasm-opt), loaded only by services that use `tls()` or `ssh()` | **1.36 MB**, 503 KB gzipped at milestone 10 step 10.1, with sntrup761 and ML-DSA-44 (1.23 MB and 465 KB at milestone 5.5 step 10; 1.05 MB and 403 KB with the TLS engine alone, step 8); glue 46 KB, declarations 16 KB |
 | `@zen/client` npm package (compiled TS) | 112 KB packed, 475 KB unpacked |
@@ -156,7 +157,7 @@ Of that, `fdbserver` is 99 MB, `libfdb_c.so` 24 MB and `fdbcli` 27 MB; the backu
 | Argon2id 256 MiB, t=3 (browser recommendation) | ~1.0 s |
 | Argon2id 1 GiB, t=4 (native recommendation) | ~8.2 s: WASM runs it on one thread, so native clients should use native code for it |
 | Hybrid signature (Ed25519 + ML-DSA-65): sign / verify / key from seed | 2.6 / 0.7 / 0.9 ms |
-| Device keyslot (X-Wing encapsulation) | 0.75 ms |
+| Device keyslot (X-Wing and FrodoKEM-976 encapsulation, formats.md §7.6) | 14 ms to make, 14 ms to open (0.75 ms with X-Wing alone, before step 10.7); §5.9 |
 | Sealing a 64 KiB chunk (XChaCha20-Poly1305) | 0.47 ms, ~140 MB/s |
 | Tree state (fs.md §9.1) of 100,000 nodes, built from scratch (a replica's first check after opening) | ~0.5–0.6 s to set the leaves, then 60–130 ms for the first `root()` |
 | Tree state, one node changed then `root()` | ~55–95 µs; 1,000 changes then one `root()`: ~10 ms + 7 ms |
@@ -382,6 +383,34 @@ Four runs:
 * **The relay costs about 3–4× the helper** on this clone: every SSH step is a zen-db transaction through the server (svc.md §4), carrying at most the service's window, and its output is revealed after the commit. The local server's steps stay in memory (svc.md §7.3).
 * **The handler's memory** is Node with both wasm modules and one session; serving adds a few tens of MB of buffered output (at most 1 MiB held per channel before git is paused).
 * **A takeover mid-command** (a handler SIGKILLed with `--lease-ttl 1s`): the cut clone and push each ended with exit 128 and the message in every run, and their retries through the other handler landed.
+
+### 5.9 Keys at rest with FrodoKEM (measured)
+
+Milestone 10 step 10.7 added FrodoKEM-976-SHAKE beside X-Wing for device keys, device keyslots and service inboxes (formats.md §7.6, spec/suites.md). Measured on this 4-core 2.3 GHz Xeon, three runs each: natively with a release build of zen-core (LTO), and in Node 22 through `zen_wasm_bg.wasm`.
+
+| Operation | Native | WASM (Node) |
+|---|---|---|
+| A device secret's keys from its seed, FrodoKEM's included (once per process; FrodoKEM's is made lazily) | 3.3 ms | 13 ms |
+| Making a device keyslot (both encapsulations) | 5.1 ms | 14 ms |
+| Opening a device keyslot (both decapsulations) | 5.1 ms | 14 ms |
+| An inbox's keys from its seed (`InboxSecret`, once per handler) | 3.1 ms | 12 ms |
+| The owning node's inbox encapsulation, once per accepted connection | 5.1 ms, off the async workers | |
+| A handler's decapsulation, once per connection it takes | 5.1 ms | 14 ms |
+
+FrodoKEM is most of each figure: X-Wing alone was 0.75 ms per keyslot in WASM (§5.2). The spike's probe module ran FrodoKEM at 7.6 ms (keygen) and 9–11 ms (encaps, decaps) in WASM: zen-wasm's build is slower than the probe's.
+
+| Size | Bytes |
+|---|---|
+| A device public key (identity ‖ X-Wing key ‖ FrodoKEM key's fingerprint) | 3,234 (+32); its certificate 6,651 |
+| A device's FrodoKEM public key, published once (`devices/kem/put`) | 15,632 |
+| A device keyslot in the header | 1,316 (+32) |
+| Its extra, beside the header (FrodoKEM's ciphertext) | 15,792 |
+| An inbox public key (X-Wing's ‖ FrodoKEM's) | 16,848; 33,696 hex digits, hence `inbox_file` |
+| An inbox ciphertext, in each connection record | 16,912 (was 1,120) |
+
+* **Per accepted connection** of a service with an inbox, the server spends about 5 ms of one core and stores 16.9 KB more in the connection record. At 4 cores that caps the accept rate at about 800 connections a second before anything else. A service without an inbox pays nothing.
+* **Per header write that adds device slots,** the request carries 15.8 KB per new slot. A rotation of an fs with 50 devices sends about 0.8 MB (the request limit is 8 MiB).
+* **Per device unlock,** the device downloads its slots' extras (15.8 KB each) with the header.
 
 ## 6. Integrity: what it costs
 
