@@ -424,7 +424,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub method: Option<String>,
-    /// Device sign-in: whether the server holds the device's FrodoKEM key
+    /// Device sign-in: whether the server holds the device's HQC key
     /// (spec/api.md §3.2, §15.2). The client publishes it when false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
@@ -3740,7 +3740,7 @@ pub struct DeviceKem {
     #[serde(with = "serde_bytes")]
     #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
     pub device: Vec<u8>,
-    /// Its FrodoKEM public key (spec/formats.md §7.2).
+    /// Its HQC public key (spec/formats.md §7.2).
     #[serde(with = "serde_bytes")]
     #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
     pub kem: Vec<u8>,

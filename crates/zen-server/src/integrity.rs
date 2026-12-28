@@ -283,10 +283,10 @@ pub async fn register(
     }))
 }
 
-/// The `frodo_fp` of a known device: certified in the current ACL, or
+/// The `hqc_fp` of a known device: certified in the current ACL, or
 /// registered (api.md §15.2).
-async fn device_frodo_fp(caller: &Caller, t: &mut Box<dyn Txn>, dev: &Fp) -> ApiResult<Option<Fp>> {
-    if let Some(f) = caller.acl.members.values().find_map(|m| m.frodo.get(dev)) {
+async fn device_hqc_fp(caller: &Caller, t: &mut Box<dyn Txn>, dev: &Fp) -> ApiResult<Option<Fp>> {
+    if let Some(f) = caller.acl.members.values().find_map(|m| m.hqc.get(dev)) {
         return Ok(Some(*f));
     }
     let Some((user, cert)) = registered(t, dev).await? else {
@@ -299,23 +299,23 @@ async fn device_frodo_fp(caller: &Caller, t: &mut Box<dyn Txn>, dev: &Fp) -> Api
         .ok_or_else(|| not_found("the device's user isn't a member"))?;
     let (device, _) = verify_device_cert(&member.identity, &cert)
         .map_err(|_| internal("a registered certificate doesn't verify"))?;
-    Ok(Some(device.frodo_fp()))
+    Ok(Some(device.hqc_fp()))
 }
 
-/// `POST /v1/devices/kem/put`: a device's FrodoKEM public key, checked
-/// against its certificate's `frodo_fp`.
+/// `POST /v1/devices/kem/put`: a device's HQC public key, checked
+/// against its certificate's `hqc_fp`.
 pub async fn kem_put(
     State(st): State<Shared>,
     caller: Caller,
     Cbor(req): Cbor<DeviceKem>,
 ) -> ApiResult<Cbor<Empty>> {
     let dev = fp(&req.device, "device")?;
-    if req.kem.len() != zen_core::kem::FRODO_EK_LEN {
-        return Err(bad_request("a FrodoKEM public key is 15,632 bytes"));
+    if req.kem.len() != zen_core::kem::HQC_EK_LEN {
+        return Err(bad_request("an HQC public key is 2,241 bytes"));
     }
     let want = zen_core::kdf::fingerprint(&req.kem);
     txn_loop!(st.store, None, idempotent, |t| {
-        match device_frodo_fp(&caller, &mut t, &dev).await? {
+        match device_hqc_fp(&caller, &mut t, &dev).await? {
             None => return Err(not_found("unknown device")),
             Some(f) if f != want => {
                 return Err(bad_request("the key isn't the one the certificate names"));
@@ -354,7 +354,7 @@ pub async fn kem_get(
     Ok(Cbor(DeviceKems { kems }))
 }
 
-/// Whether the server holds `dev`'s FrodoKEM key (the device sign-in's
+/// Whether the server holds `dev`'s HQC key (the device sign-in's
 /// `device_kem`, api.md §3.2).
 pub async fn has_device_kem(st: &Shared, dev: &Fp) -> ApiResult<bool> {
     let mut t = st.view.begin(None).await?;

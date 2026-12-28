@@ -744,8 +744,8 @@ impl Conn {
         let cfg = &self.svc.cfg;
         let inbox = match &cfg.inbox {
             Some(pk) => {
-                // X-Wing and FrodoKEM (formats.md §13.3): milliseconds of CPU,
-                // so off the async workers.
+                // X-Wing and HQC (formats.md §13.3): a third of a millisecond
+                // of CPU, so off the async workers.
                 let (pk, fs, id, conn) = (pk.clone(), self.fs, self.id.clone(), self.conn);
                 let (ct, key) = tokio::task::spawn_blocking(move || {
                     inbox_encaps(&pk, fs, &id, &conn, &mut OsRng)

@@ -461,9 +461,9 @@ pub struct ConnRec {
 /// `rc.inbox`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
-    /// Version (2: X-Wing and FrodoKEM).
+    /// Version (2: X-Wing and HQC).
     pub v: u8,
-    /// X-Wing's ciphertext ‖ FrodoKEM's (formats.md §13.3).
+    /// X-Wing's ciphertext ‖ HQC's (formats.md §13.3).
     pub ct: ByteBuf,
 }
 

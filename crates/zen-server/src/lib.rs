@@ -281,7 +281,7 @@ pub fn router(st: Shared) -> Router {
         // 256 device slots' extras of 15,792 B each (formats.md §12.2).
         .route(
             "/v1/fs/header/put",
-            post(acl::header_put).layer(DefaultBodyLimit::max(8 << 20)),
+            post(acl::header_put).layer(DefaultBodyLimit::max(2 << 20)),
         )
         .route("/v1/grv", post(kv::grv))
         .route("/v1/kv/get", post(kv::get))
