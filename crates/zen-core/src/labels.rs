@@ -35,6 +35,9 @@ pub const KEYSLOT_KEK: &str = "zen/v1/keyslot-kek";
 pub const SIG_ED25519: &str = "zen/v1/sig-ed25519";
 /// KDF: ML-DSA-65 seed from a hybrid signing seed.
 pub const SIG_ML_DSA_65: &str = "zen/v1/sig-ml-dsa-65";
+/// XOF: a user identity's 48-byte SLH-DSA-SHAKE-128s seeds from its signing seed
+/// (spec/formats.md §7.1).
+pub const SIG_SLH_DSA: &str = "zen/v1/sig-slh-dsa";
 /// KDF: device signing seed from a device secret.
 pub const DEVICE_SIG: &str = "zen/v1/device-sig";
 /// KDF: device X-Wing seed from a device secret.
@@ -177,6 +180,7 @@ pub const ALL: &[&str] = &[
     KEYSLOT_KEK,
     SIG_ED25519,
     SIG_ML_DSA_65,
+    SIG_SLH_DSA,
     DEVICE_SIG,
     DEVICE_KEM,
     DEVICE_KEM_FRODO,
