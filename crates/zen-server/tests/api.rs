@@ -795,7 +795,9 @@ async fn sequential_gate_and_fencing() {
                 group: b"audit".to_vec(),
                 partition: None,
                 token: None,
-                ttl_ms: Some(300),
+                // The default, so the gate and fencing checks below can't
+                // outlast it on a slow runner; it is shortened for expiry.
+                ttl_ms: None,
             },
         )
         .await
@@ -866,6 +868,23 @@ async fn sequential_gate_and_fencing() {
     );
     let d: Deliveries = h.call("/v1/consume/next", Some(&tok), &next).await.unwrap();
     assert_eq!(d.events[0].envelope, vec![1]);
+
+    // Alice renews her lease (same token) for 300 ms, so it expires soon.
+    let short: Lease = h
+        .call(
+            "/v1/consume/lease",
+            Some(&tok),
+            &LeaseRequest {
+                fs: 1,
+                group: b"audit".to_vec(),
+                partition: None,
+                token: Some(lease.token),
+                ttl_ms: Some(300),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(short.token, lease.token);
 
     // The lease expires; Bob takes over with a higher token, and the stale
     // leader's commit is fenced off. Expiry follows the version clock, which
@@ -1280,7 +1299,14 @@ async fn fs_headers_cas() {
     h.claim(&admin, &[]).await;
     let tok = h.sign_in(&admin).await.unwrap();
     let empty: Header = h
-        .call("/v1/fs/header/get", Some(&tok), &HeaderGet { fs: 1 })
+        .call(
+            "/v1/fs/header/get",
+            Some(&tok),
+            &HeaderGet {
+                fs: 1,
+                device: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(empty.header, None);
@@ -1292,6 +1318,7 @@ async fn fs_headers_cas() {
                 fs: 1,
                 header: b"slots".to_vec(),
                 expect: None,
+                extras: vec![],
             },
         )
         .await
@@ -1304,6 +1331,7 @@ async fn fs_headers_cas() {
                 fs: 1,
                 header: b"x".to_vec(),
                 expect: None,
+                extras: vec![],
             },
         )
         .await;
@@ -1316,12 +1344,20 @@ async fn fs_headers_cas() {
                 fs: 1,
                 header: b"slots2".to_vec(),
                 expect: Some(v1.version),
+                extras: vec![],
             },
         )
         .await
         .unwrap();
     let got: Header = h
-        .call("/v1/fs/header/get", Some(&tok), &HeaderGet { fs: 1 })
+        .call(
+            "/v1/fs/header/get",
+            Some(&tok),
+            &HeaderGet {
+                fs: 1,
+                device: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(got.header.as_deref(), Some(&b"slots2"[..]));

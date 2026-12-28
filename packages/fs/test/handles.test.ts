@@ -76,7 +76,11 @@ describe('the memory bound', () => {
   beforeAll(async () => {
     w = await world();
     (
-      await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)])
+      await w.session
+        .fs(1)
+        .init((k) => [
+          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+        ])
     ).close();
     dir = await mkdtemp(join(tmpdir(), 'zen-handles-'));
   });
@@ -171,8 +175,16 @@ describe('small values', () => {
   beforeAll(async () => {
     // A page holds 409 chunks of about 1 KiB: a 2 MB file has 5 pages.
     w = await world({ limits: { max_value_bytes: 8192, max_commit_bytes: 200_000 } });
-    fs1 = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
-    fs2 = await w.session.fs(2).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+    fs1 = await w.session
+      .fs(1)
+      .init((k) => [
+        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+      ]);
+    fs2 = await w.session
+      .fs(2)
+      .init((k) => [
+        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+      ]);
     await fs2.setPolicy({ chunking: 'fixed' });
   });
   afterAll(() => w?.server.stop());
@@ -485,7 +497,11 @@ describe('a crash mid-write', () => {
   beforeAll(async () => {
     w = await world({ limits: { max_value_bytes: 8192, max_commit_bytes: 200_000 } });
     (
-      await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)])
+      await w.session
+        .fs(1)
+        .init((k) => [
+          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+        ])
     ).close();
   });
   afterAll(() => w?.server.stop());

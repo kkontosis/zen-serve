@@ -89,6 +89,61 @@ impl Session {
         self.0.key.as_ref()
     }
 
+    /// Publish a device's FrodoKEM public key (`/v1/devices/kem/put`).
+    pub async fn publish_device_kem(&self, device: &zen_core::sig::DeviceSecret) -> Result<()> {
+        let _: zen_proto::Empty = self
+            .call(
+                "/v1/devices/kem/put",
+                &zen_proto::DeviceKem {
+                    device: device.public().fingerprint().to_vec(),
+                    kem: device.frodo_public().to_vec(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The FrodoKEM public keys of `devices`, in order, each checked against
+    /// its device's `frodo_fp`. A device that hasn't published one is
+    /// `no_kem`: it publishes it at its first sign-in.
+    pub async fn device_kems(
+        &self,
+        devices: &[zen_core::sig::DevicePublic],
+    ) -> Result<Vec<zen_core::kem::FrodoPublic>> {
+        let mut out = Vec::with_capacity(devices.len());
+        for chunk in devices.chunks(64) {
+            let got: zen_proto::DeviceKems = self
+                .call(
+                    "/v1/devices/kem/get",
+                    &zen_proto::DevicesGet {
+                        devices: chunk
+                            .iter()
+                            .map(|d| zen_proto::ByteBuf::from(d.fingerprint().to_vec()))
+                            .collect(),
+                    },
+                )
+                .await?;
+            for d in chunk {
+                let fp = d.fingerprint();
+                let kem = got
+                    .kems
+                    .iter()
+                    .find(|k| k.device[..] == fp[..])
+                    .ok_or_else(|| {
+                        crate::error::Error::local(
+                            "no_kem",
+                            "the device hasn't published its FrodoKEM key (it does when it signs in)",
+                        )
+                    })?;
+                out.push(zen_core::kem::FrodoPublic::decode_checked(
+                    &kem.kem,
+                    &d.frodo_fp(),
+                )?);
+            }
+        }
+        Ok(out)
+    }
+
     /// The device fingerprint the server names this session by (empty for tokens).
     pub fn device_fp(&self) -> Vec<u8> {
         self.0.device_fp.lock().expect("session").clone()

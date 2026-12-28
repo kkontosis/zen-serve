@@ -506,6 +506,7 @@ async fn relay_nodes_in(mode: zen_server::config::SvcMode) -> (Harness, Harness,
             idle_secs: 300,
             resume: true,
             inbox: None,
+            inbox_file: None,
         })
     })
     .await;

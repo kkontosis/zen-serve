@@ -65,6 +65,10 @@ const fs = await session.fs(1).unlock({ passphrase: 'open sesame' });
 
 * After an **OPAQUE** sign-in, or a **passkey** sign-in that asked for the PRF output (`prfSalts`, from `prfSlotSalts(header)`), `unlock()` with no argument opens the matching slot: one prompt signs in and unlocks.
 * **Admins** create the header (`fs(1).init(keys => [slots…])`) and change it: `addPassphrase`, `addRecovery` (returns the key, to show once), `addDevice`, `addPasskey`, `addOpaque`, `removeSlot`. Changes are compare-and-set on the header version, retried on a concurrent change. Members can't write the header yet (`TD-FS-HEADER-SELF-SLOT`): they prepare a slot and an admin adds it.
+* **Device slots wrap to two KEMs**, X-Wing and FrodoKEM-976 (formats.md §7.6), so they hold if either does. FrodoKEM's ciphertext is too large for the header, so the server keeps it beside the header as the slot's **extra** (formats.md §12.2); the client sends and fetches it for you. What it changes for an app:
+  * `addDevice(devicePublic)` needs the device's FrodoKEM key, which the device publishes at its first sign-in (`signInDevice`) or enrollment (`enrollDevice`), and which `addDevice` fetches. Before that it fails with `no_kem`. A device approved elsewhere that hasn't signed in yet sends its key with its public key (`device.frodoPublic`), and the approver passes it: `addDevice(devicePublic, kem)`, after `session.putDeviceKem(fp, kem)` so later admins find it. The service worker's enrollment (§14) does this.
+  * `zw.createDeviceSlot(keys, devicePublic, kem)` takes the key too (`session.deviceKems([devicePublic])` fetches them).
+  * `unlock({device})` fetches that device's extras with the header, and `unlock(how, {local})` keeps them with the offline copy. A server that withholds or alters them makes the unlock fail with `no_extra`, which is a denial of service, as dropping the slot is.
 * **Rotation** (`fs.rotate(keys => [new slots])`) starts a new epoch, removes every old slot and adds the new ones. Data sealed under older epochs stays readable through the epoch chain. A handle unlocked by a slot of an older epoch reads, but refuses to seal (`stale_slot`).
 * `fs.close()` zeroizes the keys; using them afterwards throws `closed`. Keys and secrets live in WASM memory behind handles; free handles you created yourself (`.free()`).
 * **Offline.** `unlock(how, {local})` keeps the header on a local store (§10) and unlocks from it when the server can't be reached. The store can't have the fs layer (it needs the keys being unlocked): an app that wants the fs layer for its data uses two `sealedStore`s over one backend. `fs(1).forget(local)` deletes the kept header at sign-out. Offline, sign in by resuming the session the app kept (`client.resume(token)`); a resumed session holds no unlock material, so pass it to `unlock` explicitly.
@@ -523,13 +527,15 @@ Host git.zen
 
 ### The sealed inbox
 
-Over TLS or SSH, the input the server stores is ciphertext. A plaintext protocol (SMTP before STARTTLS, a line protocol) would leave the peer's bytes at rest in the keyspace and its backups. A service with an `inbox` seals them (svc.md §9): the owning node encapsulates to the inbox's X-Wing key once per connection and stores each input chunk sealed under the derived key. Only handlers holding the inbox's seed can read them.
+Over TLS or SSH, the input the server stores is ciphertext. A plaintext protocol (SMTP before STARTTLS, a line protocol) would leave the peer's bytes at rest in the keyspace and its backups. A service with an `inbox` seals them (svc.md §9): the owning node encapsulates to the inbox's keys, X-Wing's and FrodoKEM's (formats.md §13.3), once per connection, and stores each input chunk sealed under the derived key. Only handlers holding the inbox's seed can read them.
 
 ```ts
 // The admin, once: a seed, kept in a sealed row; its public key goes in the config.
 const seed = zw.randomBytes(32);
 await db.table('certs').put({ name: 'inbox', key: bytes.hex(seed) });
-console.log(`inbox = "${bytes.hex(zw.inboxPublic(seed))}"`);  // [[service]] … inbox = "…"
+// The public key is 16,848 bytes: put it in a file for the config's
+// `inbox_file` (or 33,696 hex digits in `inbox`).
+await writeFile('inbox.key', zw.inboxPublic(seed));  // node:fs/promises; [[service]] … inbox_file = "inbox.key"
 
 // Each handler:
 serve(db, {
@@ -542,7 +548,7 @@ serve(db, {
 });
 ```
 
-* **The handler sees plaintext as usual.** The runtime opens each chunk at its offset, so a chunk moved, dropped or altered fails, and the connection is released with `close`. A successor handler decapsulates again from the claim's ciphertext.
+* **The handler sees plaintext as usual.** `serve()` makes the inbox's keys once (`zw.InboxSecret.fromSeed`: FrodoKEM's key generation takes about 12 ms in WASM) and decapsulates each connection's ciphertext with them. The runtime opens each chunk at its offset, so a chunk moved, dropped or altered fails, and the connection is released with `close`. A successor handler decapsulates again from the claim's ciphertext.
 * **Without the seed** a handler can't serve the service: it reports an `inbox` error through `onError` and releases each connection with `close`.
 * **`c.unseal()`** is sticky and sent once, with the step. Under `starttls()`, `c.startTls()` does it. The server stores plain chunks from the next batch it stores after the step commits; chunks sealed before that still open.
 * **What it protects:** input at rest (the keyspace, backups, exports). The server process still sees the bytes in transit, as it reads them from the socket.
@@ -577,7 +583,7 @@ const sub = await integrity.watch(await session.stream());   // or sync on every
 * **Alarms.** `{kind: rollback | fork | gap | rewrite | invalid, object, id?, detail}`: recorded in `integrity.alarms`, passed to `onAlarm`, and thrown from the call that found it as an `IntegrityError` (code `integrity`). After one, `integrity.trusted` is false and no more checkpoints are written: the device won't sign a view it knows is false. What to do next is the app's policy: stop writing, alert the user, compare pins.
 * **Comparing out of band.** `exportPins()` gives a few hundred bytes (the ACL and header pins and each device's head) to pass over another channel (a QR code, a chat); `comparePins(bytes)` on the other client returns the alarms. Two clients the server keeps on separate histories find a fork this way, or as soon as either sees a checkpoint of the other side.
 * **Signed headers** (§12.1). `fs.init(slots, {signed: true})` or `ufs.signHeader()` signs the header with the admin's identity (`session.useIdentity(identity)`); every later edit (slots, policy, rotation) signs its successor and fails with `signer_needed` without the identity. Readers verify the signature against an admin of the verified ACL, and with integrity attached pin `(version, HH)`.
-* **Enrollment.** A session without a device key (passkey, OPAQUE, API token, mTLS) enrolls one: `session.enrollDevice(identity, {vault})` makes a device key, certifies it with the user identity and registers it (api.md §15.2); `session.approveDevice(devicePublic, identity)` certifies a key made elsewhere (a phone showing its key as a code to a laptop that holds the identity). An enrolled device signs checkpoints; signing in by device key still needs its cert in the ACL.
+* **Enrollment.** A session without a device key (passkey, OPAQUE, API token, mTLS) enrolls one: `session.enrollDevice(identity, {vault})` makes a device key, certifies it with the user identity and registers it (api.md §15.2); `session.approveDevice(devicePublic, identity)` certifies a key made elsewhere (a phone showing its key as a code to a laptop that holds the identity). `enrollDevice` also publishes the new device's FrodoKEM key, so admins can make its keyslots; a device approved with `approveDevice` publishes its own at its first sign-in, or the approver passes the key it sent (`putDeviceKem`). An enrolled device signs checkpoints; signing in by device key still needs its cert in the ACL.
 * **Not covered:** a server that keeps two groups apart forever (fork consistency; an independent witness is TD-WITNESS), and rollbacks within the cadence window of a device that hasn't checkpointed yet (`sigEvery: 1` closes it).
 * **Native programs** use the same checkpoints and pins through the Rust client (§13).
 

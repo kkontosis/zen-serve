@@ -27,7 +27,9 @@ let w: World;
 let ufs: UnlockedFs;
 beforeAll(async () => {
   w = await world({ limits: { max_value_bytes: 8192, max_commit_bytes: 200_000 } });
-  ufs = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  ufs = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(() => w?.server.stop());
 
@@ -562,7 +564,9 @@ describe('the policy and the fallbacks', () => {
     small = await world({ limits: { max_value_bytes: 2048 } });
     sfs = await small.session
       .fs(1)
-      .init((k) => [zw.createDeviceSlot(k, small.admin.device.devicePublic)]);
+      .init((k) => [
+        zw.createDeviceSlot(k, small.admin.device.devicePublic, small.admin.device.frodoPublic),
+      ]);
   });
   afterAll(() => small?.server.stop());
   const SMALL: CdcParams = { min: 64, avgBits: 8, max: 1984 };
@@ -570,7 +574,9 @@ describe('the policy and the fallbacks', () => {
   it('writes version 2 under chunking: fixed, and version 3 again under cdc', async () => {
     const fs2 = await w.session
       .fs(2)
-      .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+      .init((k) => [
+        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+      ]);
     const t = tree(Tree.newId(), fs2);
     const f = await t.create(ROOT, name());
     await fs2.setPolicy({ chunking: 'fixed' });
@@ -619,7 +625,9 @@ describe('upload sessions (api.md §12.1)', () => {
     });
     gfs = await gw.session
       .fs(1)
-      .init((k) => [zw.createDeviceSlot(k, gw.admin.device.devicePublic)]);
+      .init((k) => [
+        zw.createDeviceSlot(k, gw.admin.device.devicePublic, gw.admin.device.frodoPublic),
+      ]);
   });
   afterAll(() => gw?.server.stop());
 

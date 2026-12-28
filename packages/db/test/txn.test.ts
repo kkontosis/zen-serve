@@ -18,7 +18,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
   w = await world({ limits: { max_commit_ops: 400, max_range_items: 50 } });
-  fs = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  fs = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(() => w?.server.stop());
 

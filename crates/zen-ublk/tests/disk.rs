@@ -58,6 +58,10 @@ async fn world(keys: &[&DeviceKey]) -> (Server, zen_client::Session) {
     let admin = key(1);
     srv.claim(&admin, keys).await;
     let a = srv.session(&admin).await;
+    // Each device publishes its FrodoKEM key at its first sign-in.
+    for k in keys {
+        srv.session(k).await;
+    }
     let mut devices = vec![admin.public()];
     devices.extend(keys.iter().map(|k| k.public()));
     a.fs(1).init_for(&devices, false).await.unwrap();

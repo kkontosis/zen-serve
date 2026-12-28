@@ -48,6 +48,8 @@ pub struct MemberInfo {
     pub identity: PublicIdentity,
     /// Fingerprints of the certified devices.
     pub devices: HashSet<Fp>,
+    /// Each certified device's `frodo_fp` (formats.md §7.2), by device.
+    pub frodo: HashMap<Fp, Fp>,
 }
 
 /// A topic grant.
@@ -121,13 +123,22 @@ impl AclState {
                 .map_err(|_| bad_request("bad member identity"))?;
             let user = identity.fingerprint();
             let mut devices = HashSet::new();
+            let mut frodo = HashMap::new();
             for cert in &m.devices {
                 let (device, _) = verify_device_cert(&identity, cert)
                     .map_err(|_| bad_request("device certificate does not verify"))?;
                 devices.insert(device.fingerprint());
+                frodo.insert(device.fingerprint(), device.frodo_fp());
             }
             if members
-                .insert(user, MemberInfo { identity, devices })
+                .insert(
+                    user,
+                    MemberInfo {
+                        identity,
+                        devices,
+                        frodo,
+                    },
+                )
                 .is_some()
             {
                 return Err(bad_request("duplicate member"));
@@ -437,15 +448,37 @@ pub async fn header_get(
     }
     let mut t = st.view.begin(None).await?;
     Ok(Cbor(match t.get(&keys::header(req.fs)).await? {
-        Some(v) if v.len() >= 10 => Header {
-            version: Some(v[..10].to_vec()),
-            header: Some(v[10..].to_vec()),
-        },
+        Some(v) if v.len() >= 10 => {
+            let mut extras = Vec::new();
+            if let Some(dev) = &req.device {
+                // The extras of the device's slots (formats.md §12.2), read
+                // at the header's read version.
+                for (recipient, fp) in named_extras(&v[10..]) {
+                    if recipient[..] == dev[..]
+                        && let Some(e) = t.get(&keys::header_extra(req.fs, &fp)).await?
+                    {
+                        extras.push(ByteBuf::from(e));
+                    }
+                }
+            }
+            Header {
+                version: Some(v[..10].to_vec()),
+                header: Some(v[10..].to_vec()),
+                extras,
+            }
+        }
         _ => Header {
             header: None,
             version: None,
+            extras: Vec::new(),
         },
     }))
+}
+
+/// The `(recipient_fp, frodo_ct_fp)` of a header's device slots. A header that
+/// doesn't decode names none (spec/formats.md §12.2).
+fn named_extras(header: &[u8]) -> Vec<([u8; 32], [u8; 32])> {
+    zen_core::header::device_slots(header).unwrap_or_default()
 }
 
 /// `POST /v1/fs/header/put`.
@@ -480,6 +513,41 @@ pub async fn header_put(
                 .flatten()
         })
         .map_err(|e| bad_request(format!("signed header refused: {e}")))?;
+    }
+    // The extras (formats.md §12.2): exactly those the new header's device
+    // slots name. The stored ones are those the stored header names, so
+    // none is read.
+    let named: std::collections::BTreeSet<[u8; 32]> = named_extras(&req.header)
+        .into_iter()
+        .map(|(_, fp)| fp)
+        .collect();
+    let before: std::collections::BTreeSet<[u8; 32]> = stored
+        .map(named_extras)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, fp)| fp)
+        .collect();
+    let mut sent = std::collections::BTreeSet::new();
+    for e in &req.extras {
+        if e.len() != zen_core::keyslot::DEVICE_EXTRA_LEN {
+            return Err(bad_request("an extra must be a FrodoKEM ciphertext"));
+        }
+        let fp = zen_core::kdf::fingerprint(e);
+        if !named.contains(&fp) {
+            return Err(bad_request("an extra that no device slot names"));
+        }
+        if sent.insert(fp) {
+            t.set(&keys::header_extra(req.fs, &fp), e);
+        }
+    }
+    if named
+        .iter()
+        .any(|fp| !sent.contains(fp) && !before.contains(fp))
+    {
+        return Err(bad_request("a device slot's extra is missing"));
+    }
+    for fp in before.difference(&named) {
+        t.clear(&keys::header_extra(req.fs, fp));
     }
     t.set_versionstamped_value(&key, &[], &req.header);
     let stamp = t.commit().await.map_err(|e| match e {

@@ -221,12 +221,72 @@ fn keyslots_reject_wrong_secrets() {
     let other = DeviceSecret::generate(&mut DetRng::new("other-device"))
         .unwrap()
         .0;
-    let dslot = keyslot::create_device(&fs, &dev.public(), &mut DetRng::new("d")).unwrap();
+    let frodo = zen_core::kem::FrodoPublic::decode(dev.frodo_public()).unwrap();
+    let dslot = keyslot::create_device(&fs, &dev.public(), &frodo, &mut DetRng::new("d")).unwrap();
+    assert_eq!(
+        dslot.len(),
+        keyslot::DEVICE_SLOT_LEN + keyslot::DEVICE_EXTRA_LEN
+    );
     assert_eq!(
         keyslot::open(&dslot, Unlock::Device(&other)).err(),
         Some(Error::Decrypt)
     );
     assert!(keyslot::open(&dslot, Unlock::Device(&dev)).is_ok());
+    // Another device's FrodoKEM key isn't the one the certificate names.
+    let wrong_frodo = zen_core::kem::FrodoPublic::decode(other.frodo_public()).unwrap();
+    assert_eq!(
+        keyslot::create_device(&fs, &dev.public(), &wrong_frodo, &mut DetRng::new("d")).err(),
+        Some(Error::Param)
+    );
+    // Without its extra, the slot doesn't open; with a tampered one, or
+    // another slot's, it doesn't either.
+    let compact = keyslot::compact(&dslot).to_vec();
+    assert_eq!(compact.len(), keyslot::DEVICE_SLOT_LEN);
+    assert_eq!(
+        keyslot::open(&compact, Unlock::Device(&dev)).err(),
+        Some(Error::Param)
+    );
+    // An extra that isn't the slot's (its fp differs) is refused before
+    // any decapsulation, as a missing one is.
+    let mut bad = dslot.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        keyslot::open(&bad, Unlock::Device(&dev)).err(),
+        Some(Error::Param)
+    );
+    let dslot2 =
+        keyslot::create_device(&fs, &dev.public(), &frodo, &mut DetRng::new("d2")).unwrap();
+    let extra2 = keyslot::device_extra(&dslot2).unwrap().unwrap();
+    let mut swapped = compact.clone();
+    swapped.extend_from_slice(extra2);
+    assert_eq!(
+        keyslot::open(&swapped, Unlock::Device(&dev)).err(),
+        Some(Error::Param)
+    );
+    assert!(keyslot::join_extra(&compact, extra2).is_err());
+    let extra = keyslot::device_extra(&dslot).unwrap().unwrap();
+    assert_eq!(keyslot::join_extra(&compact, extra).unwrap(), dslot);
+    assert_eq!(
+        keyslot::device_extra_fp(&compact).unwrap(),
+        zen_core::kdf::fingerprint(extra)
+    );
+    // The header encodes the slot alone, and takes its extra back.
+    let mut hdr = zen_core::header::FsHeader::new(&fs).unwrap();
+    hdr.add_slot(dslot.clone()).unwrap();
+    assert_eq!(hdr.extras(), vec![extra.to_vec()]);
+    let bytes = hdr.encode().unwrap();
+    let mut back = zen_core::header::FsHeader::decode(&bytes).unwrap();
+    assert_eq!(back.slots, vec![compact.clone()]);
+    assert!(back.extras().is_empty());
+    assert_eq!(back.attach_extras(&[extra2.to_vec(), extra.to_vec()]), 1);
+    assert_eq!(back.slots, vec![dslot.clone()]);
+    assert_eq!(
+        zen_core::header::device_slots(&bytes).unwrap(),
+        vec![(
+            dev.public().fingerprint(),
+            keyslot::device_extra_fp(&compact).unwrap()
+        )]
+    );
 
     // The store id of a passkey (auth.md §4.1).
     assert_eq!(

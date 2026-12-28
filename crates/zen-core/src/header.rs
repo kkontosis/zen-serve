@@ -125,6 +125,8 @@ pub struct FsHeader {
     /// The epoch new data is sealed under.
     pub current_epoch: u32,
     /// Keyslots (formats.md §6), in order. Unknown slot types are kept as is.
+    /// A device slot may be full, with its extra appended (formats.md §12.2,
+    /// [`keyslot::compact`]); the header encodes it without.
     pub slots: Vec<Vec<u8>>,
     /// Epoch-chain records; `chain[i]` opens epoch `i` from epoch `i + 1`.
     pub chain: Vec<Vec<u8>>,
@@ -158,11 +160,11 @@ impl FsHeader {
         let mut out = vec![version, Suite::Modern as u8];
         out.extend_from_slice(&self.fs_id.to_be_bytes());
         out.extend_from_slice(&self.current_epoch.to_be_bytes());
-        for list in [&self.slots, &self.chain] {
+        for (list, slots) in [(&self.slots, true), (&self.chain, false)] {
             let n = u16::try_from(list.len()).map_err(|_| Error::Param)?;
             out.extend_from_slice(&n.to_be_bytes());
             for item in list {
-                lp(&mut out, item);
+                lp(&mut out, if slots { keyslot::compact(item) } else { item });
             }
         }
         if version == HEADER_VERSION_POLICY {
@@ -231,6 +233,35 @@ impl FsHeader {
         }
         self.slots.push(slot);
         Ok(())
+    }
+
+    /// The extras the header's full device slots carry (formats.md §12.2), in
+    /// slot order: what a `header/put` sends.
+    pub fn extras(&self) -> Vec<Vec<u8>> {
+        self.slots
+            .iter()
+            .filter_map(|s| keyslot::device_extra(s).ok().flatten())
+            .map(<[u8]>::to_vec)
+            .collect()
+    }
+
+    /// Append each extra to the device slot it belongs to. Extras that belong
+    /// to no slot are ignored. Returns how many were attached.
+    pub fn attach_extras(&mut self, extras: &[Vec<u8>]) -> usize {
+        let mut n = 0;
+        for slot in &mut self.slots {
+            if keyslot::device_extra(slot) != Ok(None) {
+                continue;
+            }
+            if let Some(full) = extras
+                .iter()
+                .find_map(|e| keyslot::join_extra(slot, e).ok())
+            {
+                *slot = full;
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Remove the keyslot with this id. Returns whether one was removed.
@@ -406,6 +437,28 @@ impl SignedHeader {
         }
         signer.verify(crate::labels::SIG_FS_HEADER, &self.msg(), &self.sig)
     }
+}
+
+/// The device slots of stored header bytes (either form), as
+/// `(recipient_fp, frodo_ct_fp)` in slot order: what the server reads to keep
+/// the slots' extras (spec/formats.md §12.2). Fails unless the header decodes.
+pub fn device_slots(bytes: &[u8]) -> Result<Vec<([u8; 32], [u8; 32])>> {
+    let inner;
+    let header = if is_signed(bytes) {
+        inner = SignedHeader::decode(bytes)?.header;
+        &inner[..]
+    } else {
+        bytes
+    };
+    let h = FsHeader::decode(header)?;
+    h.slots_of_type(keyslot::SLOT_DEVICE)
+        .map(|(_, s)| {
+            if s.len() != keyslot::DEVICE_SLOT_LEN {
+                return Err(Error::Format);
+            }
+            Ok((keyslot::device_recipient(s)?, keyslot::device_extra_fp(s)?))
+        })
+        .collect()
 }
 
 /// The acceptance rules of spec/formats.md §12.1 for storing `next` over

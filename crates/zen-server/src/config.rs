@@ -395,9 +395,14 @@ pub struct ServiceConfig {
     /// Output is released by key reveal, so handlers can take over.
     #[serde(default = "yes")]
     pub resume: bool,
-    /// The inbox's X-Wing public key, in hex: input is sealed at rest.
+    /// The inbox's public key (X-Wing's ‖ FrodoKEM's), in hex: input is
+    /// sealed at rest (svc.md §9).
     #[serde(default, deserialize_with = "de_hex_opt")]
     pub inbox: Option<Vec<u8>>,
+    /// Instead of `inbox`, a file holding the key in binary. Read at start,
+    /// into `inbox`.
+    #[serde(default)]
+    pub inbox_file: Option<PathBuf>,
 }
 
 /// The smallest `window` and `out_window`.
@@ -568,7 +573,20 @@ pub fn default_csp() -> String {
 impl Config {
     /// Parse TOML and validate.
     pub fn from_toml(text: &str) -> Result<Self, String> {
-        let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        for s in &mut c.service {
+            if let Some(path) = &s.inbox_file {
+                if s.inbox.is_some() {
+                    return Err(format!(
+                        "service {:?}: inbox and inbox_file both set",
+                        s.name
+                    ));
+                }
+                let key = std::fs::read(path)
+                    .map_err(|e| format!("service {:?}: inbox_file {path:?}: {e}", s.name))?;
+                s.inbox = Some(key);
+            }
+        }
         c.validate()?;
         Ok(c)
     }
@@ -805,7 +823,7 @@ impl Config {
                 && k.len() != zen_core::svc::INBOX_PUBLIC_LEN
             {
                 return Err(format!(
-                    "{at}: inbox must be an X-Wing public key ({} bytes)",
+                    "{at}: inbox must be an inbox public key, X-Wing's and FrodoKEM's ({} bytes)",
                     zen_core::svc::INBOX_PUBLIC_LEN
                 ));
             }
@@ -998,6 +1016,30 @@ mod tests {
         let hex: String = pk.iter().map(|b| format!("{b:02x}")).collect();
         let c = svc(&format!("mode = \"tcp-auth\"\ninbox = \"{hex}\"")).unwrap();
         assert_eq!(c.service[0].inbox.as_deref(), Some(&pk[..]));
+        // The same key from a file, in binary.
+        let dir = std::env::temp_dir().join(format!("zen-inbox-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("inbox.key");
+        std::fs::write(&file, &pk).unwrap();
+        let c = svc(&format!("mode = \"tcp-auth\"\ninbox_file = {:?}", file)).unwrap();
+        assert_eq!(c.service[0].inbox.as_deref(), Some(&pk[..]));
+        // Both set, a missing file, or a short key are refused.
+        assert!(
+            svc(&format!(
+                "mode = \"tcp-auth\"\ninbox = \"{hex}\"\ninbox_file = {file:?}"
+            ))
+            .is_err()
+        );
+        assert!(
+            svc(&format!(
+                "mode = \"tcp-auth\"\ninbox_file = {:?}",
+                dir.join("none")
+            ))
+            .is_err()
+        );
+        std::fs::write(&file, &pk[1..]).unwrap();
+        assert!(svc(&format!("mode = \"tcp-auth\"\ninbox_file = {:?}", file)).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

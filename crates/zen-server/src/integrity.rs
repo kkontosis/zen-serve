@@ -18,8 +18,8 @@ use zen_core::seal::{Kind, peek};
 use zen_core::sig::verify_device_cert;
 use zen_proto::{
     CheckpointGet, CheckpointHead, CheckpointHeadList, CheckpointHeads, CheckpointItem,
-    CheckpointList, CheckpointPut, CheckpointVersion, DeviceInfo, DeviceList, DeviceRegister,
-    DeviceRegistered, DevicesGet,
+    CheckpointList, CheckpointPut, CheckpointVersion, DeviceInfo, DeviceKem, DeviceKems,
+    DeviceList, DeviceRegister, DeviceRegistered, DevicesGet, Empty,
 };
 use zen_store::tuple::{Elem, unpack_prefix};
 use zen_store::{Txn, key_after};
@@ -281,6 +281,84 @@ pub async fn register(
     Ok(Cbor(DeviceRegistered {
         device: dev.to_vec(),
     }))
+}
+
+/// The `frodo_fp` of a known device: certified in the current ACL, or
+/// registered (api.md §15.2).
+async fn device_frodo_fp(caller: &Caller, t: &mut Box<dyn Txn>, dev: &Fp) -> ApiResult<Option<Fp>> {
+    if let Some(f) = caller.acl.members.values().find_map(|m| m.frodo.get(dev)) {
+        return Ok(Some(*f));
+    }
+    let Some((user, cert)) = registered(t, dev).await? else {
+        return Ok(None);
+    };
+    let member = caller
+        .acl
+        .members
+        .get(&user)
+        .ok_or_else(|| not_found("the device's user isn't a member"))?;
+    let (device, _) = verify_device_cert(&member.identity, &cert)
+        .map_err(|_| internal("a registered certificate doesn't verify"))?;
+    Ok(Some(device.frodo_fp()))
+}
+
+/// `POST /v1/devices/kem/put`: a device's FrodoKEM public key, checked
+/// against its certificate's `frodo_fp`.
+pub async fn kem_put(
+    State(st): State<Shared>,
+    caller: Caller,
+    Cbor(req): Cbor<DeviceKem>,
+) -> ApiResult<Cbor<Empty>> {
+    let dev = fp(&req.device, "device")?;
+    if req.kem.len() != zen_core::kem::FRODO_EK_LEN {
+        return Err(bad_request("a FrodoKEM public key is 15,632 bytes"));
+    }
+    let want = zen_core::kdf::fingerprint(&req.kem);
+    txn_loop!(st.store, None, idempotent, |t| {
+        match device_frodo_fp(&caller, &mut t, &dev).await? {
+            None => return Err(not_found("unknown device")),
+            Some(f) if f != want => {
+                return Err(bad_request("the key isn't the one the certificate names"));
+            }
+            Some(_) => {}
+        }
+        t.set(&keys::device_kem(&dev), &req.kem);
+        Ok(())
+    })?;
+    Ok(Cbor(Empty {}))
+}
+
+/// Devices per `/v1/devices/kem/get`.
+const MAX_GET_KEMS: usize = 64;
+
+/// `POST /v1/devices/kem/get`.
+pub async fn kem_get(
+    State(st): State<Shared>,
+    _caller: Caller,
+    Cbor(req): Cbor<DevicesGet>,
+) -> ApiResult<Cbor<DeviceKems>> {
+    if req.devices.len() > MAX_GET_KEMS {
+        return Err(bad_request("at most 64 devices"));
+    }
+    let mut t = st.view.begin(None).await?;
+    let mut kems = Vec::new();
+    for d in &req.devices {
+        let d = fp(d, "device")?;
+        if let Some(kem) = t.get(&keys::device_kem(&d)).await? {
+            kems.push(DeviceKem {
+                device: d.to_vec(),
+                kem,
+            });
+        }
+    }
+    Ok(Cbor(DeviceKems { kems }))
+}
+
+/// Whether the server holds `dev`'s FrodoKEM key (the device sign-in's
+/// `device_kem`, api.md §3.2).
+pub async fn has_device_kem(st: &Shared, dev: &Fp) -> ApiResult<bool> {
+    let mut t = st.view.begin(None).await?;
+    Ok(t.get(&keys::device_kem(dev)).await?.is_some())
 }
 
 /// `POST /v1/devices/get`.

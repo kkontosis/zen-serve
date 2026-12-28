@@ -102,7 +102,7 @@ impl Fs {
     /// be signed by an admin of the verified ACL; with integrity attached,
     /// its chain position is checked against the pin.
     pub async fn header(&self) -> Result<Option<StoredHeader>> {
-        read_header(&self.session, self.id, self.attached().as_ref()).await
+        read_header(&self.session, self.id, self.attached().as_ref(), None).await
     }
 
     /// Write the header (admins). `expect` is the version read (`None`: a
@@ -144,6 +144,9 @@ impl Fs {
                     fs: self.id,
                     header: bytes.clone(),
                     expect: current.map(|c| c.version.clone()),
+                    // The new device slots' extras; the server keeps those
+                    // it holds (formats.md §12.2).
+                    extras: header.extras().into_iter().map(Into::into).collect(),
                 },
             )
             .await?;
@@ -180,13 +183,16 @@ impl Fs {
         Ok(UnlockedFs::new(self.clone(), keys, stored))
     }
 
-    /// [`Fs::init`] with a device keyslot for each of `devices`.
+    /// [`Fs::init`] with a device keyslot for each of `devices`. Each must
+    /// have published its FrodoKEM key (it does at its first sign-in).
     pub async fn init_for(&self, devices: &[DevicePublic], signed: bool) -> Result<UnlockedFs> {
+        let kems = self.session.device_kems(devices).await?;
         self.init(
             |k| {
                 devices
                     .iter()
-                    .map(|d| Ok(keyslot::create_device(k, d, &mut OsRng)?))
+                    .zip(&kems)
+                    .map(|(d, f)| Ok(keyslot::create_device(k, d, f, &mut OsRng)?))
                     .collect()
             },
             signed,
@@ -196,11 +202,11 @@ impl Fs {
 
     /// Unlock with the device keyslot whose recipient is `device`.
     pub async fn unlock_device(&self, device: &DeviceSecret) -> Result<UnlockedFs> {
-        let stored = self
-            .header()
+        let fp = device.public().fingerprint();
+        // With this device's extras, whatever the session signed in as.
+        let stored = read_header(&self.session, self.id, self.attached().as_ref(), Some(fp))
             .await?
             .ok_or_else(|| Error::local("not_found", format!("fs {} has no header", self.id)))?;
-        let fp = device.public().fingerprint();
         let keys = stored
             .header
             .slots_of_type(SLOT_DEVICE)
@@ -223,15 +229,26 @@ fn signer_needed() -> Error {
     )
 }
 
-/// Read and check the header of fs `id` (spec/formats.md §12.1, clients).
+/// Read and check the header of fs `id` (spec/formats.md §12.1, clients),
+/// with the extras of `device`'s slots (formats.md §12.2): by default the
+/// session's device.
 pub(crate) async fn read_header(
     session: &Session,
     id: u32,
     integrity: Option<&Integrity>,
+    device: Option<[u8; 32]>,
 ) -> Result<Option<StoredHeader>> {
+    let device = device.map_or_else(|| session.device_fp(), |d| d.to_vec());
     let r: Header = session
-        .call("/v1/fs/header/get", &HeaderGet { fs: id })
+        .call(
+            "/v1/fs/header/get",
+            &HeaderGet {
+                fs: id,
+                device: (device.len() == 32).then_some(device),
+            },
+        )
         .await?;
+    let extras: Vec<Vec<u8>> = r.extras.into_iter().map(|e| e.into_vec()).collect();
     let (Some(bytes), Some(version)) = (r.header, r.version) else {
         // No header at all after a pinned signed one: withheld.
         if let Some(i) = integrity {
@@ -271,7 +288,8 @@ pub(crate) async fn read_header(
     if let Some(i) = integrity {
         i.check_header(signed.map(|s| s.head()))?;
     }
-    let header = FsHeader::decode(&inner)?;
+    let mut header = FsHeader::decode(&inner)?;
+    header.attach_extras(&extras);
     if header.fs_id != id {
         return Err(Error::format(format!(
             "header of fs {} served for fs {id}",
@@ -454,7 +472,12 @@ impl UnlockedFs {
 
     /// Add a keyslot for a device (its public keys, verified through the ACL).
     pub async fn add_device_slot(&self, device: &DevicePublic) -> Result<()> {
-        let slot = keyslot::create_device(&*self.seal_keys()?, device, &mut OsRng)?;
+        let kem = self
+            .fs
+            .session
+            .device_kems(std::slice::from_ref(device))
+            .await?;
+        let slot = keyslot::create_device(&*self.seal_keys()?, device, &kem[0], &mut OsRng)?;
         self.edit_header(|h| {
             h.add_slot(slot.clone())?;
             Ok(true)

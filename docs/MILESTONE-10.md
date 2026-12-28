@@ -447,6 +447,196 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
   * **Numbers** (STATS §5.8): a handler idles at 93–100 MB and peaks at 142–172 MB serving a 6 MB clone, which takes 2.2–2.9 s against 0.69–0.85 s through `git-remote-zen` (a debug server; every SSH step a transaction). The cut clone and the cut push ended with exit 128 and the message in all four runs that had them.
   * **Not done, as planned:** the opt-in 10.6p1 test is not added to CI's `openssh-pq` job, which runs only Rust tests; it would need Node, the wasm builds and the bundles there. It passed here in every run.
   * **Docs:** GIT.md §7 "The relayed service" (the service's config, handlers, keys, using it, the trust model), §1.1's grant, §8 costs, §9 not supported, §10 troubleshooting (renumbered); CLIENT.md (`onRelease`); STATS §5.8; spec/OPS.md §9 (steps run twice, `onRelease`, `idle_secs`, logging refused offers); README.
+  * Committed 610ce57 (`svc:`), 432041e (`git:`), afe72a8 (`docs:`), after 4832d90 (`spec:`); pushed. PR #90's description updated for the whole step.
+    * **CI green on both runs of afe72a8** (push 50402812833, pull_request 50402818269): 10 jobs passed, 6 skipped, with git 2.56.1 and OpenSSH 9.6 there. Mergeable (clean).
+    * **Step 10.6 is done;** PR #90 waits on review and merge. Plan mode came on as CI finished, so this line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * **Next, on the user's word:**
+    1. Restart from main once PR #90 is merged, bringing these lines into the docs copy.
+    2. Plan the next step of milestone 10 in detail (see "Steps" below), commit the plan, open a new PR, and subscribe.
+    3. Meanwhile, PR #90 stays subscribed. Once plan mode ends, set a safety-net check-in about 50 min after the last activity if the PR is still open.
+  * A safety-net check-in was set for 00:36 UTC (trig_01QKW9exsvzFt7bsPhn9yWNW). **PR #90 merged** (the user, 2026-12-24 23:46 UTC). **Step 10.6 is done.** The check-in was cancelled, and the PR's watch ended with the merge.
+* **New: two post-quantum hedges, before the benches** (the user, 2026-12-24):
+  * **Why:** on 2026-11-30, Anthropic published papers describing a quantum algorithm against the structured (module) lattices under ML-KEM and ML-DSA. Every report found says it is asymptotic and not practical at the standard sizes, and the advice is to keep ML-KEM and ML-DSA, at the highest level you can, in hybrids. Only secondary coverage was read: the network here blocks the sites.
+    * We use ML-KEM and ML-DSA everywhere (spec/suites.md, "Post-quantum status").
+    * Our hybrids don't help against this threat: a quantum computer that runs the attack also breaks X25519 and Ed25519.
+  * **The user's choices:**
+    1. **FrodoKEM** (plain LWE, with no ring structure; recommended by BSI and ANSSI; ISO/IEC 18033-2 Amd 2:2026) joins X-Wing for keys at rest. This is step 10.7.
+    2. **SLH-DSA** (hash-based, FIPS 205), as a second hedge. The user asked whether it is a good choice. It is, scoped to the long-lived trust roots. This is step 10.8.
+  * The benches and the outcome move to step 10.9.
+  * **Found by the survey:**
+    * **The ACL and the fs header are each stored as one value.** The ACL is `pack("acl", v)` and the header is `pack("hdr", fs)`. On FoundationDB a value holds at most 100,000 bytes.
+    * **So neither can hold FrodoKEM's ~15.7 KB keys or ciphertexts per device:**
+      * the ACL is already full at about 14 device certificates of 6,619 B each
+      * the header is already full at about 70 device slots of 1,284 B each
+    * **10.7 therefore keeps FrodoKEM's keys and ciphertexts outside both values.** Each is stored on its own, and named by its hash inside the signed or sealed object, as below.
+    * **The ACL's existing limit is a finding of its own:** about 14 devices listed in the ACL on FDB, while the HTTP limit is 1 MiB. Devices in the registry (api.md §15.2) don't count toward it. 10.7's spike confirms it against the FDB store's conformance test, and it gets a TECH_DEBT entry (`TD-ACL-VALUE`). It isn't fixed in this milestone.
+  * **Next, on approval of this plan:**
+    1. Restart from main by fast-forward (PR #90's merge).
+    2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since afe72a8.
+    3. Commit `docs: steps 10.7 and 10.8 plan (FrodoKEM and SLH-DSA hedges)`, push, open the PR, and subscribe.
+    4. Stop there. 10.7's implementation starts on the user's next "go".
+  * **Approved** (the user). Restarted from main by fast-forward (62975d2); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since afe72a8; committed ed5d759 and pushed.
+  * **Before the PR opened, the user asked about a smaller signature hedge.**
+    * **The answer:**
+      * SP 800-230 (an NIST draft since April 2026) adds smaller SLH-DSA sets, at most 2^24 signatures per key.
+      * LMS and XMSS are stateful, which is unsafe for an identity used on several devices.
+      * FN-DSA is a lattice scheme too.
+      * MAYO and SQIsign aren't standardized.
+      * A third signature hedge adds nothing over SLH-DSA, which assumes only hashes.
+    * **The user agreed to the smaller SLH-DSA.** 10.8 now plans SP 800-230's sets, with FIPS 205's SHAKE-128s as the fallback. This line goes in with the next commit, which then opens the PR.
+  * Committed ec7baea and pushed. **PR #91** is open and subscribed. CI on ec7baea was running when the user asked to compact.
+  * **After compacting, on the user's "go":**
+    1. Check CI on PR #91's head, and root-cause any red.
+    2. Copy this file to `docs/MILESTONE-10.md`.
+    3. Start step 10.7 with its spike (item 1 of "Step 10.7 in detail"), logged here, then its `spec:` commit, as that section says.
+    4. If PR #91 has merged by then, restart from main by fast-forward first, and open a new PR for 10.7.
+  * **CI green on both runs of ec7baea** (push 51691634053, pull_request 51691660303): 10 jobs passed, 6 skipped. PR #91 is mergeable (clean). Plan mode came on as CI finished, so this line reaches `docs/MILESTONE-10.md` with the next commit. Item 1 above is done.
+* **Step 10.7** (FrodoKEM for keys at rest):
+  * **Go** (the user, after compacting, 2026-12-28). PR #91 is still open, clean and green at ec7baea, so 10.7 starts on its branch.
+  * **The spike** (the scratchpad's `frodo-spike/`, `kems/` and `fdb-limit/`):
+    * **KATs:** RustCrypto/KEMs at tag `frodo-kem/v0.2.0`. The packaged crate doesn't ship its tests, so they ran from the clone: `cargo test --release --test frodo --no-default-features --features frodo976shake,frodo976aes,efrodo976shake`. **All 100 official vectors pass for each of the three sets.** The vectors are the FrodoKEM team's (PQCrypto-LWEKE 7a4e721); each checks keygen, encaps and decaps, and `from_seed` on the first.
+    * **Sizes** (FrodoKEM-976-SHAKE):
+      * public key: 15,632 B
+      * ciphertext: 15,792 B, with the salt
+      * **shared secret: 24 B** (level 3), not 32
+      * seed (`s ‖ seedSE ‖ z`): 88 B; the expanded secret key is 31,296 B, and isn't stored
+    * **Native timings** (release, this 2.3 GHz Xeon, 50 rounds):
+      * SHAKE: keygen from seed 3.4 ms, encaps 5.4 ms, decaps 6.7 ms
+      * AES (log only): keygen 0.6, encaps 2.6, decaps 2.5 ms
+    * **wasm32:** it builds with `default-features = false, features = ["frodo976shake"]` and getrandom 0.4's `wasm_js`. In Node 22 through wasm-bindgen 0.2.129, three runs of 20: keygen 7.6 ms, encaps 9.1–10.5 ms, decaps 9.0–11.4 ms. The probe module alone is 57 KB (21 KB gzipped). zen-wasm's real growth is measured once it's integrated.
+    * **SHAKE, as planned:** AES is 2–5× faster natively with AES-NI, but wasm has no AES instructions. SHAKE keeps one constant-time code path everywhere.
+    * **The FDB value limit:** FDB 7.3.79 (`scripts/install-fdb.sh`) was installed and a single-process cluster started in the scratchpad. Through `zen_store::fdb::Fdb`, 100,000 B committed, and 100,001 B and 120,000 B were refused: `storage I/O: fdb 2103: Value length exceeds limit`. The backend's `set` passes values straight through, so an ACL or a header past 100,000 B fails at commit, as a storage error. That confirms the storage plan (keys and ciphertexts beside the ACL and header) and `TD-ACL-VALUE`.
+    * **What the sizes change in the plan:** nothing in the layout. The combiner takes `ss_f` as 24 B. The inbox public key is 1,216 + 15,632 = 16,848 B, and the inbox ciphertext is 1,120 + 15,792 = 16,912 B.
+  * **The `spec:` commit** covers formats.md (§6, §7.1, §7.2, §7.4, a new §7.6, a new §12.2 and §13.3), api.md (§3.2, §4.4 and §15.2), keyspace.md, svc.md §2, suites.md, labels.md (and `labels.rs`, so the registry test passes), and TECH_DEBT (`TD-ACL-VALUE`, `TD-HEADER-VALUE`, and TD-SVC-INBOX-ROTATION's wording). **Changes from the plan:**
+    1. **The server reconciles extras from the header itself.** It lists the `frodo_ct_fp` of the device slots of each header put, stores the extras sent, and deletes those no slot names. So there's no `drop` list, no client-side bookkeeping of stale extras, and no cap of its own: the header's 256 slots bound it.
+       * `header/get {fs, device}` returns the device's extras with the header, in one read, so there's no `header/extra` request.
+       * The server now decodes headers (a malformed one gets 400). The header/put body limit is 8 MiB, for 256 extras.
+    2. **Device KEM keys have requests of their own**, `devices/kem/put` and `devices/kem/get`, rather than a `kem` field in `devices/get`, whose items are registry entries; ACL devices have none. The device sign-in response gains `device_kem: bool`, so a device publishes its key the first time it signs in without one.
+    3. **The combiner's KDF key is `ss_x`** (the KDF takes 32 bytes), with `ss_f ‖ FP(ct_x) ‖ FP(ct_f) ‖ FP(ek_f)` as its info. The ciphertexts are hashed with `FP`, as `frodo_ct_fp` is.
+    4. **`XOF88(label, key)`** is defined: BLAKE3's extended output in `derive_key` mode. The inbox's Frodo seed comes from its 32-byte seed by the label `zen/v1/svc-inbox-frodo`, so handlers still keep one 32-byte seed.
+    5. **The ACL limit is about 13 devices** with certificates in the ACL (6,651 B each, with the identities), not 14.
+  * **Committed:** `spec:` b5d4aef and 8b48b0b, `core:` 3ee0aa9, `server:` 4c36db1, `client:` 35556a7 and f5d42a6.
+    * **zen-core:** `kem.rs` (the combined KEM, `XOF88`), the device secret's lazy Frodo key, type-3 slots with their extra (`join_extra`, `device_extra`, `device_extra_fp`), the header's `extras()`, `attach_extras()` and `device_slots()`, and `InboxSecret`/`InboxPublic`. The vectors were regenerated.
+    * **zen-server:**
+      * the header put reconciles extras: what's sent must be 15,792 B and named; every named fp must be sent or already stored; the rest is cleared
+      * `header/get {fs, device}` returns that device's extras
+      * `devices/kem/put` and `devices/kem/get` (at most 64)
+      * the device sign-in's `device_kem`
+      * the inbox `{v: 2}`, with the encapsulation in `spawn_blocking`
+      * `inbox_file`
+      * header/put's body limit is 8 MiB
+    * **The clients** (Rust, wasm, TS):
+      * a device publishes its key at its first sign-in, and `enrollDevice` publishes the new device's
+      * `addDevice` and `add_device_slot` fetch the key (`no_kem` without one)
+      * unlock fetches the device's extras, and the offline copy keeps them
+      * a missing or altered extra is `no_extra` in TS
+      * the service worker's enrollment sends the new device's key with its public key
+  * **Changes from the plan:**
+    1. **A missing or altered extra is a parameter error before decapsulation, not a decryption failure.** The TS client then says `no_extra`, not a generic `decrypt`.
+    2. **The first try of negative control 3 passed its test.** Without the open's fp check, a tampered extra still failed, as a decryption error: the combined secret hashes `FP(ct_f)`, and FrodoKEM's implicit rejection gives a wrong `ss_f`. So the test couldn't tell the check from the secret. With change 1 the check has an error of its own, which the test now expects. `join_extra`'s check, which the header uses to attach extras, was then removed as a control of its own (below).
+  * **Tests:**
+    * zen-core: the combined KEM's unit tests, `combine_binds_every_input` among them; the device-slot tests (sizes, a wrong Frodo key, compact, tampered, swapped, `join_extra`, the header's extras); the vectors
+    * zen-server: `header_extras_follow_the_slots` and `device_kems` (tests/integrity.rs)
+    * zen-client: compact slots, extras, `no_kem`, a rotation with keys
+    * TS: `frodokem.test.ts` (4: publish at sign-in, enrollment publishes, a withheld and a tampered extra give `no_extra`, the offline copy keeps extras), and svcvectors' `InboxSecret` (sizes, a flipped Frodo ciphertext)
+  * **Negative controls,** each run once and restored (the sources compared clean after):
+    1. the combiner without `ss_f`: `keyslot_vectors`, `svc_vectors`, `committed_vectors_match_generator` and `combine_binds_every_input` failed. The wrong-`ct_f` unit test alone didn't fail (`FP(ct_f)` still changes the secret), which is why `combine_binds_every_input` was added.
+    2. the server not checking the kem's fp: `device_kems` failed.
+    3. the slot open not checking the extra's fp: `keyslots_reject_wrong_secrets` failed. With `join_extra`'s check removed too, the same test and `frodokem.test.ts`'s tampered extra failed.
+    4. the inbox on X-Wing alone: `svc_vectors_open_from_files` and `committed_vectors_match_generator` failed.
+  * **Checks:**
+    * fmt; clippy `-D warnings` (the workspace with all features and default, `--no-default-features`, and wasm32 for zen-wasm and zen-core)
+    * `cargo test` green on zen-core, zen-server (16 test files) and zen-client
+    * `scripts/build-wasm.sh`; `npm run check`
+    * `npx vitest run packages/client packages/svc packages/git apps/echo` 3×: 329 passed, 11 skipped each time
+    * **The full `npx vitest run`'s first run failed one test of mine:** `packages/sw/test/enroll.test.ts`'s "the app ignores other origins and other windows" sent a hello without the new `kem`, which the app now ignores. Its hello now carries the key, and a keyless hello from the popup is checked to be ignored too. The second full run: 751 passed, 23 skipped.
+  * **Measured** (STATS §5.9, this 4-core 2.3 GHz Xeon, three runs each):
+    * A device slot takes 5.1 ms to make or open natively, and 14 ms in the wasm (it was 0.75 ms with X-Wing alone).
+    * An inbox encapsulation is 5.1 ms per connection on the owning node.
+    * `zen_wasm_bg.wasm` is 2.92 MB, 785 KB gzipped (2.86 MB and 763 KB at b5d4aef).
+    * The release server is 10.43 MB (10.32 MB at b5d4aef).
+  * **`docs:`:** STATS §1.3 (the value limits), §4, §4.1, §5.2 and a new §5.9; CLIENT.md (device slots and their extras, `addDevice(pub, kem?)`, `no_kem`, `no_extra`, the inbox's keys and `inbox_file`, enrollment); spec/OPS.md §10 (FrodoKEM pitfalls); this log.
+  * Pushed through d6bd7f7; PR #91's title and description now cover the step. **CI was red, mostly my doing:**
+    1. **`devices` and `rust`:** zen-ublk's and zen-blk's tests made slots for devices that had never signed in, so `init_for` failed with `no_kem`. I had run only zen-core's, zen-server's and zen-client's tests. Their four setups now sign each device in first, as zen-client's integrity tests do. Shown here: `fuse_file` failed with `no_kem` without the fix, and passed with it. The whole workspace's tests, zen-ublk's FUSE device tests (`fuse_file`, `image_import_serve_export`) and its clippy with `device-tests,ublk` now pass. The ublk tests need `ublk_drv`, which this machine lacks, so CI runs them.
+    2. **`client` on 8b48b0b:** the enrollment test above, already fixed in 761ce0b.
+    3. **`fdb` on 8b48b0b, one of its two runs:** `named_lease` (zen-server tests/integrity.rs), an older test this PR doesn't touch. Its expiry check slept a fixed 400 ms on a 100 ms lease, and the lease expires by the store's versions, which lag on an idle FDB cluster (OPS §3). It now polls with a 10 s deadline. On FDB 7.3.79 here, it passed 5 times, and the whole integrity file passed (17 tests, the new ones included).
+    4. **`client` on b5d4aef's push run** (the pull_request run passed): `packages/db/test/patterns.test.ts`'s "retry 'delay'" threw `decrypt` reading the class DLQ. That is TD-TEST-OPEN-FAILURES item 6, seen once in milestone 6. b5d4aef's only code was new label constants. Its diagnostic printed `kind 2, epoch 0, no key, 180 bytes`, the expected fields for a DLQ copy. Recorded as a recurrence in TECH_DEBT; not this PR's, and said so once on the PR.
+    * **Also run here, for the first time in this step:** CI's lint and typecheck step (biome and the eleven `tsc -p` projects), and `npx playwright test` (25 passed, 1 skipped). Playwright ran with this machine's Chromium (`executablePath`), through a temporary config deleted after.
+  * Committed e7571e0 and pushed; one comment on PR #91 lists the failures and their fixes, and names the DLQ recurrence as not this PR's.
+    * **CI green on both runs of e7571e0,** every job (`client`, `devices`, `fdb`, `pure-rust`, `rust`; the benches and `openssh-pq` skipped). PR #91 is mergeable (clean).
+  * **One more race, seen on d6bd7f7's `fdb` run** (it passed on both runs of e7571e0): `sequential_gate_and_fencing` (`crates/zen-server/tests/api.rs:867`). Alice's ack was refused with `not_leader: lease token is not current`. This PR doesn't touch that test.
+    * **The cause:** Alice's lease is 300 ms (`ttl_ms: Some(300)`), and the test makes five calls on it before the ack: two `consume/next`, Bob's forged commit, and the ack itself. On a loaded runner with FoundationDB, those can take longer than 300 ms, so the lease expires before the ack. api.md §8.2 says expiry is never early, and nothing in `api.rs` advances the version clock, so the lease's length is the cause, not the clock.
+    * **The fix, test only:**
+      1. Alice takes the lease with the default TTL (10 s), not 300 ms, so the gate and fencing checks can't outlast it.
+      2. Just before the segment "The lease expires; Bob takes over", she renews with her token and `ttl_ms: Some(300)`. `consume::lease` keeps the token on a renew by the holder and sets `expires = now + ttl`, so the segment's polling loop and the fenced `late` commit (same token) work as now.
+    * **Shown before and after:**
+      * With a 400 ms sleep put before the ack temporarily, the old test fails with that same `not_leader`, and the fixed one passes. The sleep is then removed.
+      * Then the test 5× on FDB 7.3.79 (the scratchpad cluster, `fdbserver` started and stopped by PID), and the whole `api.rs` file once on FDB and once on the embedded backend.
+      * `cargo fmt --check`; clippy `-D warnings` on zen-server's tests.
+  * **On approval of this plan:**
+    1. Cancel the pending check-in (trig_017dJm4qRHDJZpfqcCqr3ise, 15:26 UTC). It names d6bd7f7, and my earlier delete was interrupted by a worker restart, not refused.
+    2. Make the `api.rs` fix and verify it as above.
+    3. Log it here, `cp` this file to `docs/MILESTONE-10.md`, and commit `test(server): sequential_gate_and_fencing holds a long lease until its expiry segment`.
+    4. Push, and add one line to PR #91's test plan.
+    5. Confirm CI green on both runs of the new head. Then arm one safety-net check-in about 50 minutes on, for the PR waiting on review.
+    6. **Step 10.7 is then done.** PR #91 waits on review and merge, and step 10.8 (SLH-DSA) is planned on the user's word.
+  * **Approved** (the user). The fix is in, as planned:
+    * Reproduced: with a 400 ms sleep before the ack, the old test failed with CI's `not_leader: lease token is not current`, and the fixed one passed. The sleep was then removed.
+    * On FDB 7.3.79: the test passed 5×, and the whole `api.rs` file (19 tests) passed. `api.rs` also passed on the embedded backend. fmt and clippy `-D warnings` on zen-server are clean.
+    * The 15:26 check-in's cancel was refused (by the session's permission check, not the user), so it stays. It only re-checks the PR.
+  * Committed 808a8fe and pushed. **CI green on both runs of 808a8fe** (every job; the benches and `openssh-pq` skipped). PR #91 is mergeable (clean), with no reviews.
+  * The 15:26 check-in (trig_017dJm4qRHDJZpfqcCqr3ise, written for d6bd7f7) found nothing new on 808a8fe.
+  * **Before merging, the user asked which post-quantum hedge costs least.** Nine KEMs were measured in the scratchpad (`pqbench/`, `mcebench/`), on every overhead: transfer, disk, RAM, CPU (native and wasm), and code size.
+    * **HQC-128 is the least expensive on every row but code size.** Against FrodoKEM-976-SHAKE: a 2,241 B key (not 15,632) and a 4,433 B ciphertext (not 15,792); about 1 ms to open a slot in wasm (not 9); a 56 KB peak (not 2 MB); no wasm memory kept (not 1.9 MiB). It adds about 9 KB more gzipped wasm and 24 KB more server binary.
+    * **HQC-192 is the cheapest at level 3:** a 4,514 B key, an 8,978 B ciphertext, 1.1/2.0/3.0 ms in wasm.
+    * HQC's 100 official vectors pass for each level (`hqc-kem` 0.1.0-rc.3, a pre-release).
+    * Classic McEliece's 261 KB key doesn't fit one FDB value. FrodoKEM's AES variants are slower in wasm than SHAKE.
+  * **The user chose HQC-128** (2026-12-28) as the new hedge, replacing FrodoKEM-976-SHAKE, before PR #91 merges. Planned in detail below ("Step 10.7, the hedge switched to HQC-128").
+  * **The user asked what share of disk changes.** None per file, chunk, row, event or message: those are sealed with the fs's symmetric keys. The KEM bytes are per device (its key), per device × fs (a header slot's extra) and per connection to a service with an inbox, never per item, so they don't grow with data.
+    * **The worst case is a near-empty fs.** Its disk is then its slots: X-Wing alone 1,284 B per device; +15,824 B with FrodoKEM (about +1,230%); +4,465 B with HQC-128 (about +350%).
+    * **An inbox connection record** (about 1.2 KB): about +1,300% with FrodoKEM, +370% with HQC-128. Its stream data is not affected.
+    * **With data, the share falls fast.** An fs shared by 10 devices holding 10 MB: +1.6% with FrodoKEM, +0.45% with HQC-128. Holding 1 GB: +0.016% and +0.0045%.
+  * **On approval of this plan:** implement it as that section says, on PR #91's branch.
+  * **Approved** (the user, after asking whether X-Wing had been broken: it hasn't, and it stays; HQC-128 is insurance beside it).
+    * **Item 1:** the crates.io source of `hqc-kem` 0.1.0-rc.3 is the same as the clone's `hqc-kem/src` (`diff -r`), whose KATs passed. Its constant-time check is upstream's BINSEC job (`cargo checkct`), which needs an OCaml toolchain; not run here, and TD-HQC-RC says so.
+    * **`spec:`:** formats.md §6, §7.1, §7.2, §7.6, §12, §12.2, §13.3; api.md §3.2, §4.4 (each extra 4,433 B, the body limit 2 MiB), §15.2; keyspace.md; labels.md; svc.md §2; suites.md (why HQC, why level 1); TECH_DEBT (`TD-HQC-RC`, and the wording of three entries). **A change from the plan:** `labels.rs` goes in the `core:` commit, not the `spec:` one, since renaming its constants breaks the build until the code follows.
+    * Committed: `spec:` a8b87ab, `core:` e6f0145, `server:` a5d7e4e, `client:` f8f4938.
+      * The rename was one scripted pass over the 75 code files naming FrodoKEM, then read over. FrodoKEM's sizes became HQC's; `frodokem.test.ts` became `hqckem.test.ts`; the inbox's field `f` became `h`. Cost comments that said "milliseconds" now give HQC's figures. The vectors were regenerated: the device public's `hqc_fp` changes every device fingerprint, so acl, signatures, integrity and blk changed too.
+      * **New:** `kem::tests::implicit_rejection`, which checks HQC's FIPS 207 behaviour (a flipped ciphertext gives another secret, deterministically, never an error).
+    * **Negative controls,** each run once and restored (the tree clean after each), each failing its tests:
+      1. the combiner without `ss_h`: `combine_binds_every_input`, `committed_vectors_match_generator`, `keyslot_vectors_open_from_files`, `svc_vectors_open_from_files`
+      2. the server not checking the kem's fp: `device_kems`
+      3. the open not checking the extra's fp: `keyslots_reject_wrong_secrets`. With `join_extra`'s check off too: the same, and `hqckem.test.ts`'s tampered extra (wasm rebuilt for it).
+      4. the inbox decapsulating with X-Wing alone: `inbox_round_trip`, `svc_vectors_open_from_files`
+    * **Checks:**
+      * fmt
+      * clippy `-D warnings`: the workspace with all features and default, zen-core `--no-default-features`, wasm32 for zen-wasm and zen-core
+      * `cargo test --workspace --features zen-server/test-utils` exit 0; zen-ublk's FUSE device tests (2) pass
+      * `scripts/build-wasm.sh`; `npm run check` (biome and the eleven `tsc -p` projects)
+      * `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3×: 366 passed, 11 skipped each time. The full suite once: 751 passed, 23 skipped.
+      * Playwright: 25 passed, 1 skipped.
+    * **Measured** (STATS §5.9): a keyslot takes 0.65 ms to make and 1.0 ms to open natively, and 1.6 and 1.8 ms in WASM (14 and 14 with FrodoKEM). An inbox encapsulation takes 0.63 ms per connection. `zen_wasm_bg.wasm` is 2.94 MB, 791 KB gzipped (2.92 MB and 785 KB with FrodoKEM). The release server is 10,433,736 B (10,431,688 with FrodoKEM).
+    * **`docs:`:**
+      * STATS §5.9 rewritten: the HQC figures, the disk-share table, and §5.9.1, the nine candidates compared
+      * STATS §1.3, §4, §4.1, §5.2
+      * CLIENT.md
+      * spec/OPS.md §10, now "HQC pitfalls"
+      * this log
+    * Committed 6307c39 (`docs:`) and pushed. PR #91 is now "Milestone 10 steps 10.7 (HQC-128 beside X-Wing for keys at rest) and the 10.8 plan", with a description covering the switch, the costs and the comparison.
+    * **CI green on both runs of 6307c39** (push and pull_request): `client`, `devices`, `fdb`, `pure-rust` and `rust` passed; the benches and `openssh-pq` were skipped. PR #91 is mergeable (clean), with no reviews.
+    * **Step 10.7 is done, with HQC-128;** PR #91 waits on review and merge. Plan mode came on as CI finished, so this line reaches `docs/MILESTONE-10.md` with the next step's restart from main. Copying it now would only start CI again.
+  * **Once plan mode ends:**
+    1. Leave the 19:40 UTC check-in (trig_012bnex1Srj2RV1kvaT4dC7z) as it is. It names 808a8fe, but it only re-checks the PR, and it will find 6307c39 green.
+    2. If PR #91 is still open after that check-in, set the next one about 4 h on, up to the limit of 3 empty check-ins in a row.
+  * **Next, on the user's word:**
+    1. Once PR #91 is merged, restart from main by fast-forward, bringing these lines into `docs/MILESTONE-10.md`.
+    2. Then step 10.8 (SLH-DSA on the trust roots): its spike first, as "Step 10.8 in detail" says.
+  * **The user asked** whether the 2000% figures were per chunk (no: per device × fs and per inbox connection), and whether signatures are per event (no: events carry a 52 B hash chain; a device signs a checkpoint, about 4.4 KB, after 64 changes or 5 s idle, at most 1,024 kept per device per fs).
+  * **Then whether to keep FrodoKEM after all,** since its costs aren't extravagant. Recommended: yes. FrodoKEM-976 is at level 3 like X-Wing, rests on plain LWE, and is standardized with a released crate. HQC-128 is level 1, a draft, and a pre-release. FrodoKEM's costs are per device, per slot and per inbox connection, never per byte. **The user chose to revert to FrodoKEM-976.**
+    * **Reverted** a8b87ab, e6f0145, a5d7e4e, f8f4938 and 6307c39 in one commit, 4c51d2b (`git revert`, no force push). Its tree is byte-for-byte 808a8fe's, which CI passed on both runs.
+    * **`docs:`:** STATS §5.9 gains the disk-share table (FrodoKEM, with HQC for comparison) and §5.9.1, the nine candidates compared, saying why FrodoKEM was kept. suites.md gains "Why FrodoKEM and not a cheaper KEM". The log.
+    * The "Step 10.7, the hedge switched to HQC-128" section below is history now: the switch was made and undone.
+    * **Checked here:** `npm run check` passes after rebuilding the wasm from the reverted source. The full `npx vitest run`'s first run failed `rustclient.test.ts`'s 3 tests: `target/debug/zen-client` was still the HQC build (17:22). Rebuilt with `cargo build -p zen-client`, they passed 3×; the rest of the run passed (748, 23 skipped). `cargo test -p zen-core` passes.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -494,7 +684,11 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
 * two handlers, one killed mid-clone and mid-push: the other takes over (svc.md §6)
 * tests with OpenSSH 9.6 and 10.6p1 (a hybrid user key)
 
-**10.7, benches, docs/GIT.md, the outcome:**
+**10.7, a second KEM for keys at rest** (detail below): X-Wing + **FrodoKEM-976** for device keys, device keyslots and service inboxes. A switch to HQC-128, the cheapest hedge measured, was made and then reverted for FrodoKEM's level 3 and maturity (the user's choice). Its keys and ciphertexts are stored beside the ACL and the header, not inside them.
+
+**10.8, SLH-DSA on the trust roots** (detail below): a third, hash-based signature half on ACL versions and signed fs headers, in SP 800-230's smaller sets for limited signing.
+
+**10.9, benches, docs/GIT.md, the outcome:**
 * benches: clone, fetch and push of this repo's history and of a large synthetic one, through the helper, the local server and the relayed service, against `git clone` from a local bare repo; memory (RSS) of the helper and the server
 * docs/GIT.md (using it, the three ways, security of each), STATS, CLIENT.md, OPS pitfalls, TECH_DEBT, README, DESIGN-3 §6 item 10, the Outcome
 
@@ -1420,6 +1614,327 @@ Four things are new:
 * **The steps run in a database of their own** (`git-svc`), apart from the `git` database's pushes.
 * **Keys are signed by the member's identity,** from their device file. A writer adds a read-only member's signed record.
 * **The service path is `("svc", "git")`,** one service per fs.
+
+## Step 10.7 in detail: FrodoKEM for keys at rest
+
+X-Wing (ML-KEM-768 + X25519) gains a third KEM, **FrodoKEM-976-SHAKE**, wherever a key is wrapped for later. Its security rests on plain LWE, with no ring or module structure. This is the European agencies' conservative pick, and the structured-lattice attack doesn't apply to it. An attacker must then break X-Wing *and* FrodoKEM.
+
+**What it covers:**
+* device keys (formats.md §7.1–§7.2)
+* device keyslots (§6, type 3)
+* service inboxes (§13.3)
+
+Suite 1 changes in place, since no deployed data needs compatibility.
+
+**Survey (this session):**
+* **The three uses of X-Wing:**
+  * `sig.rs`: `DeviceSecret`'s `kem`, and `DevicePublic` = identity ‖ `xwing_ek[1216]`
+  * `keyslot.rs`: `create_device` and the type-3 open
+  * `svc.rs`: `inbox_public`, `inbox_encaps` (the server's node, once per connection) and `inbox_decaps` (handlers)
+* **Callers:**
+  * zen-wasm `crypto.rs` and `integrity.rs`
+  * zen-client `fs.rs` (`init_for`, `add_device_slot`), `device.rs` and `integrity.rs`
+  * zen-server `svc/conn.rs`
+  * packages/client `fs.ts`
+  * the vectors (`crates/zen-core/src/vectors.rs` → `spec/test-vectors/*.json`)
+* **Where things are stored:**
+  * The ACL is one value (`pack("acl", v)`, `crates/zen-server/src/acl.rs:346`), and so is the fs header (`pack("hdr", fs)`, `/v1/fs/header/put`).
+  * FoundationDB caps a value at 100,000 B (zen-store's conformance tests write exactly that).
+  * The device registry (`/v1/devices/register|get`, `crates/zen-server/src/integrity.rs:243`) keeps each certificate in a value of its own.
+  * A connection record (`pack("rc", …)`, keyspace.md §3.9) is a value of its own.
+* **The crate:** RustCrypto `frodo-kem` 0.2.0, from the same KEMs repo as `ml-kem` and `sntrup-kem`. It is pure Rust. Its README lists FrodoKEM-976-SHAKE as passing, and its CONFORMANCE.md reviews it against ISO/IEC 18033-2 Amd 2:2026, the salted FrodoKEM. It has `FromSeed::from_seed` and `encapsulate_with_rng`.
+
+### 1. Spike (scratchpad, logged here before any code)
+
+* **The crate:**
+  * the KATs for FrodoKEM-976-SHAKE pass
+  * it builds for `wasm32-unknown-unknown`, with no default features but `frodo976shake`
+  * log the exact sizes: public key, ciphertext with its salt, shared secret, the seed's length
+* **Timings:** keygen from seed, encaps and decaps, in Rust and in Node through the wasm. Also the growth of `zen_wasm_bg.wasm` and of the server binary.
+* **SHAKE, not AES:** wasm has no AES instructions, and a table AES is slow and not constant-time. Measure the AES variant once, natively, for the log only.
+* **The FDB value limit:** confirm it applies to the ACL and the header with the FDB store's conformance test. This decides the storage below and `TD-ACL-VALUE`.
+
+### 2. `spec:` commit (formats.md §6, §7, §13.3; api.md §4.4, §15.2; keyspace.md; svc.md §2; suites.md; labels.md; TECH_DEBT)
+
+* **The combined KEM** (a new formats.md §7.6, "X-Wing + FrodoKEM"):
+
+  ```
+  (ct_x, ss_x) = X-Wing.Encaps(ek_x)
+  (ct_f, ss_f) = FrodoKEM-976-SHAKE.Encaps(ek_f)
+  secret = KDF("zen/v1/kem-combine", ss_x ‖ ss_f, BLAKE3(ct_x) ‖ BLAKE3(ct_f) ‖ FP(ek_f))
+  ```
+
+  Each KEM is IND-CCA on its own; hashing both ciphertexts in makes the pair IND-CCA if either holds. The KDF's output replaces the X-Wing secret wherever that was used.
+* **Device keys:**
+  * A device secret derives `FrodoKEM seed = XOF("zen/v1/device-kem-frodo", secret)`, at the seed length the spike logs.
+  * The device public becomes `public identity ‖ xwing_ek[1216] ‖ frodo_fp[32]`, 3,234 B, with `frodo_fp = FP(frodo_ek)`. So the certificate, and with it the ACL, grows by only 32 B.
+* **The Frodo public key, beside the certificate:**
+  * A new `POST /v1/devices/kem {device, kem}`, stored at `pack("dkem", device_fp)`.
+  * It is accepted only when `FP(kem)` equals the `frodo_fp` of that device's certificate, in the ACL or the registry. That makes it self-authenticating, so any member may upload it: a device for itself, or an admin for a device listed in the ACL.
+  * `devices/get` returns `kem` with each device.
+* **Device keyslots (type 3):**
+  * The params become `recipient_fp[32] ‖ xwing_ct[1120] ‖ frodo_ct_fp[32]`, 1,316 B in all. The KEK's secret is the combined KEM's.
+  * The Frodo ciphertext is a **header extra**, stored at `pack("hdrx", fs, fp)`.
+  * `header/put` gains `extras: [bytes]` to add and `drop: [fp]` to remove, applied in the header's transaction, with at most 256 per fs.
+  * A new `header/extra {fs, fp} → bytes`.
+  * A device reads only its own extra.
+  * **What the server can do with an extra:** withhold one, which is a denial of service, the same as dropping a slot. A tampered extra fails its fp, so it can't open the slot.
+* **Inboxes:**
+  * The service's `inbox` public key is `xwing_pk ‖ frodo_ek`, about 16.8 KB.
+  * svc.md §2 gains `inbox_file`, a path to the binary key, since 33 KB of hex in TOML is unwieldy. The hex form stays allowed.
+  * The connection record's `inbox` becomes `{v: 2, ct: xwing_ct ‖ frodo_ct}`, about 16.9 KB, in its own value.
+* **suites.md:**
+  * The post-quantum table: keys at rest are now "X-Wing + FrodoKEM-976 (plain LWE)".
+  * A paragraph on the 2026 structured-lattice result, and why FrodoKEM.
+* **labels.md:** `zen/v1/kem-combine` and `zen/v1/device-kem-frodo`.
+* **TECH_DEBT:**
+  * `TD-ACL-VALUE`: the ACL is one value, capped by FDB at 100,000 B, which is about 14 device certificates in the ACL. The fix would be the ACL split across values, or devices in the registry only.
+  * `TD-HEADER-VALUE`: the header is one value, capped at about 70 device slots.
+
+### 3. Code (`core:`, `server:`, `client:` commits, as the repo's prefixes)
+
+* **zen-core:**
+  * the `frodo-kem` dependency (`frodo976shake` only)
+  * `kem.rs`, the combined KEM: `HybridEk`, `HybridDk` from a seed, `encaps` and `decaps`
+  * `sig.rs`: `DevicePublic.frodo_fp`, and `DeviceSecret`'s Frodo key
+  * `keyslot.rs`: `create_device` takes the Frodo key and returns the slot and the extra; the type-3 open takes the extra
+  * `svc.rs`: the inbox functions on the combined key
+  * `labels.rs`
+  * `vectors.rs`, with the vectors regenerated (`keyslots.json`, `svc.json`, the device vectors)
+* **zen-server:**
+  * `devices/kem` and the `kem` field in `devices/get`
+  * the header's `extras`, `drop` and `header/extra`
+  * `svc/conn.rs`'s encapsulation per connection
+  * `inbox_file`
+* **zen-client (Rust) and zen-wasm:** device creation uploads `kem`, `init_for` and `add_device_slot` fetch the `kem` and check it, and unlock fetches the slot's extra.
+* **packages/client** (`fs.ts`, the device and vault code): the same flows in TS.
+* **@zen/svc:** handlers decapsulate the v2 inbox.
+
+### Tests
+
+* **Unit:**
+  * the combined KEM round-trips
+  * a wrong `ct_f`, `ct_x` or `ek_f` gives another secret, so the slot fails to open
+  * the seed derivation is deterministic
+* **Vectors:** regenerated, and checked by Rust (`crates/zen-core/tests/vectors.rs`) and by TS.
+* **Server:**
+  * `devices/kem` refuses a key whose FP doesn't match, and a device it doesn't know
+  * `header/put`'s extras and `drop` are atomic with the header
+  * more than 256 extras returns 429
+* **End to end:**
+  * a new device is enrolled, an admin adds its slot, and it unlocks
+  * an extra withheld or tampered with makes the unlock fail with a clear error
+  * a relayed service's sealed input still opens: echo's SSH takeover tests, and git's relay tests, with an inbox configured
+* **Negative controls,** each run once and restored, each failing its test:
+  1. the combiner leaving out `ss_f`: the vector test, and the wrong-`ct_f` unit test
+  2. the server not checking the kem's FP: the server test
+  3. the slot open not checking the extra's fp: the tampered-extra test
+  4. the inbox using X-Wing alone: the vector and the handler test
+
+### Docs (`docs:` commit)
+
+* suites.md's table (in the `spec:` commit)
+* **docs/STATS.md:**
+  * the sizes: device public, slot plus extra, inbox, connection record
+  * the costs: keygen, encaps and decaps in Rust and wasm, the server's cost per accepted connection, the wasm's growth
+* **OPS.md:** `inbox_file`, and the ACL's and the header's value limits
+* **CLIENT.md:** device enrollment uploads its kem
+* the log
+
+### Verification
+
+* fmt and clippy `-D warnings` on the touched crates (default, `--no-default-features`, `--all-features`, and wasm32 for zen-wasm)
+* `cargo test` on zen-core, zen-server and zen-client
+* `scripts/build-wasm.sh`; `npm run check`
+* `npx vitest run` of packages/client, packages/svc, packages/git and apps/echo, 3×; then the full suite once
+* CI green on both runs
+
+**Defaults chosen (overridable):**
+* **FrodoKEM-976-SHAKE** (NIST level 3, as ML-KEM-768), salted (ISO), not eFrodoKEM: device and inbox keys are static and receive many encapsulations.
+* **Added to X-Wing, not replacing it.**
+* **Keys and ciphertexts beside the ACL and the header,** named by their hash, because of the 100,000 B value limit.
+* **Suite 1 changed in place** (no deployed data).
+
+## Step 10.7, the hedge switched to HQC-128
+
+**Context:** before PR #91 merged, the user asked which post-quantum hedge costs least, and chose **HQC-128** (NIST's code-based KEM, draft FIPS 207) to replace FrodoKEM-976-SHAKE beside X-Wing. Measured in the scratchpad (`pqbench/`), HQC-128 is cheaper on every overhead but code size:
+* key: 2,241 B, not 15,632
+* ciphertext: 4,433 B, not 15,792
+* about 1 ms per slot in wasm, not 9
+* peak memory 56 KB, not 2 MB; no wasm memory kept, not 1.9 MiB
+* about +9 KB more gzipped wasm, and +24 KB more server binary
+
+**The trade-offs:**
+* It is level 1, below X-Wing's level 3.
+* It rests on codes, not lattices, so it also hedges against an attack on plain lattices.
+* The crate is a pre-release, `hqc-kem` 0.1.0-rc.3, pinned exactly. NIST's 100 vectors per level pass.
+
+**The design stays:** extras beside the header, device keys beside certificates (`devices/kem/put|get`, `device_kem`), the v2 inbox, the combiner's shape. Only the second KEM, its sizes, the seed derivation, labels, vectors and docs change. Suite 1 changes in place, since no data is deployed.
+
+**Survey (this session):**
+* **`hqc-kem` 0.1.0-rc.3's API** (`hqc_kem::hqc128`):
+  * `generate_key_deterministic(&[u8; 32])`, so the 88-byte `XOF88` goes away.
+  * `EncapsulationKey::try_from(&[u8])`, `Ciphertext::try_from(&[u8])`.
+  * `encapsulate_deterministic(m: &[u8; 16], salt: &[u8; 16])` takes its randomness as bytes, so our `Rng` fills them, and the `rand_core10` adapter and dependency go.
+  * `decapsulate(&ct)`, with FIPS 207's implicit rejection.
+  * The shared secret is 32 B, not 24.
+  * Default features `kgen, ecap, dcap, std`; it depends on `rand` 0.10 (no default features), `sha3`, `shake`, `ctutils` and `subtle`. It built for wasm32 in the scratchpad.
+* **Where FrodoKEM is named:** 154 files, mostly comments and the getter `frodoPublic` (70 uses in TS tests).
+  * zen-core: `kem.rs` (`FrodoKeys`, `FrodoPublic`, `FRODO_*`, `xof88`, the `Adapter`), `sig.rs` (`frodo_seed`, `frodo()`, `frodo_public()`, `frodo_fp`), `keyslot.rs` (`DEVICE_EXTRA_LEN`), `svc.rs` (`INBOX_*_LEN`, `InboxSecret`), `labels.rs` (`DEVICE_KEM_FRODO`, `SVC_INBOX_FRODO`), `vectors.rs`.
+  * zen-server: `acl.rs` (`frodo` map, the extra's length), `integrity.rs` (`device_frodo_fp`, the key's length), `lib.rs:284` (header/put's 8 MiB limit).
+  * zen-client `session.rs`; zen-wasm `crypto.rs` (`frodoPublic`, `create_device_slot`); zen-proto.
+  * TS: `packages/client/src/{client,fs,session}.ts`, `packages/sw/src/enroll.ts`, `packages/svc/src/serve.ts`, `packages/client/test/frodokem.test.ts`.
+
+### 1. Checks before the spec (scratchpad, logged)
+
+* The crates.io source of `hqc-kem` 0.1.0-rc.3 is the same as the KEMs clone's `hqc-kem/` whose KATs passed (959bbcc), by a `diff -r` of `src/`.
+* Its constant-time check (`cfg(hqc_checkct)`, the ignored `checkct_hqc128_decoder`) is run if this machine has its tool; otherwise the log says so.
+
+### 2. `spec:` commit
+
+* **formats.md:**
+  * **§7.6:** X-Wing + HQC-128, with `ss_h` 32 B.
+    ```
+    secret = KDF("zen/v1/kem-combine", ss_x, ss_h ‖ FP(ct_x) ‖ FP(ct_h) ‖ FP(ek_h))
+    ```
+  * **§7.1:** the device's HQC seed is `KDF("zen/v1/device-kem-hqc", secret, "")`, 32 B. `XOF88` is removed.
+  * **§7.2:** `hqc_fp` replaces `frodo_fp`; the device public stays 3,234 B.
+  * **§6, §12.2:** `hqc_ct_fp` replaces `frodo_ct_fp`; the extra is 4,433 B.
+  * **§13.3:** the inbox key is 3,457 B and its ciphertext 5,553 B. The inbox's HQC seed is `KDF("zen/v1/svc-inbox-hqc", seed, "")`.
+* **api.md:**
+  * §15.2: `devices/kem/put` takes 2,241 B.
+  * §4.4: each extra is 4,433 B, and header/put's body limit drops to **2 MiB** (256 extras are 1.13 MB).
+* **keyspace.md** and **svc.md §2:** the sizes. `inbox_file` stays; a 6,914-digit hex key is still unwieldy in TOML.
+* **suites.md:**
+  * The table: keys at rest are "X-Wing + HQC-128 (codes)".
+  * The paragraph: why a code-based hedge; why level 1 (the hedge's cost, measured); FIPS 207 is a draft.
+* **labels.md** and `labels.rs`, as one change so the registry test passes: `zen/v1/device-kem-hqc` and `zen/v1/svc-inbox-hqc` replace the two `-frodo` labels.
+* **TECH_DEBT:** a new `TD-HQC-RC`: `hqc-kem` is a pre-release, pinned. Move to a release and re-run the KATs when one exists, and follow FIPS 207's final text.
+
+### 3. Code (`core:`, `server:`, `client:` commits)
+
+* **The naming convention:** each `frodo` name becomes `hqc`, with the same shape: `HqcKeys`, `HqcPublic`, `HQC_EK_LEN`, `HQC_CT_LEN`, `hqc_fp`, `hqc()`, `hqc_public()`, `hqcPublic` in wasm and TS, and `hqckem.test.ts`. A plain rename, by `sed` over the listed names, then read over.
+* **zen-core:**
+  * Cargo: `hqc-kem = { version = "=0.1.0-rc.3", default-features = false, features = ["kgen", "ecap", "dcap", "alloc"] }`; `frodo-kem` and `rand_core10` removed.
+  * `kem.rs`:
+    * keygen from a 32-byte seed
+    * encapsulation fills `m` (16 B) and `salt` (16 B) from our `Rng`, zeroizing `m` after
+    * decapsulation
+    * `xof88` and the `Adapter` removed
+  * `sig.rs`: the device's seed by the KDF. Its key pair stays lazy; at 0.14 ms it could be eager, but lazy costs nothing.
+  * `keyslot.rs`, `svc.rs`, `labels.rs`, `vectors.rs`, with the vectors regenerated.
+* **zen-server:** the lengths through `zen_core::kem::HQC_*`, the error texts, and the 2 MiB limit.
+* **zen-client, zen-wasm, zen-proto:** the rename and the docs.
+* **TS:** the rename (`frodoPublic` → `hqcPublic`), `no_kem`'s and `no_extra`'s messages, and the comments.
+
+### Tests and controls
+
+* The existing tests carry over with the rename:
+  * the combined KEM's unit tests, `combine_binds_every_input` among them
+  * the device-slot tests: sizes, a wrong key, compact, tampered, swapped, `join_extra`, the header's extras
+  * the vectors
+  * `header_extras_follow_the_slots`, `device_kems`
+  * zen-client's
+  * `hqckem.test.ts` (4)
+  * svcvectors' `InboxSecret`
+* Size asserts change to HQC's.
+* **New:** a unit test that HQC's implicit rejection gives a different secret for a flipped `ct_h`, rather than an error, as the open's fp check assumes.
+* **Negative controls,** the same four as 10.7's, each run once and restored, each failing its test:
+  1. the combiner without `ss_h`
+  2. the server not checking the kem's fp
+  3. the open not checking the extra's fp (and `join_extra`'s check)
+  4. the inbox on X-Wing alone
+* Also run the zen-blk and zen-ublk tests (the FUSE ones here), which 10.7's CI run caught.
+
+### Docs (`docs:` commit)
+
+* **STATS:**
+  * §5.9 becomes "Keys at rest with HQC", re-measured in zen-core and zen-wasm as before: keyslot make and open, inbox encaps and decaps, keygen.
+  * The sizes.
+  * A new table: the comparison of the nine KEMs (every overhead), with the disk-share figures the user asked for.
+  * §4 and §4.1: the server binary and `zen_wasm_bg.wasm`.
+* **CLIENT.md:** the sizes and `hqcPublic`.
+* **spec/OPS.md §10:** "Keys at rest: HQC pitfalls": the pre-release pin, level 1, and the body limit.
+* **The log.**
+
+### Verification
+
+* fmt; clippy `-D warnings`: the workspace with all and default features, `--no-default-features`, and wasm32 for zen-wasm and zen-core.
+* `cargo test --workspace --features zen-server/test-utils`, and zen-ublk's FUSE device tests.
+* `scripts/build-wasm.sh`; `npm run check`; biome and the eleven `tsc -p` projects.
+* `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3×, then the full suite once.
+* Playwright once, through the temporary config.
+* Push, update PR #91's title and description (FrodoKEM → HQC-128, the comparison table), and confirm CI green on both runs.
+
+**Defaults chosen (overridable):**
+* **Names say `hqc`,** as they said `frodo`.
+* **header/put's body limit is 2 MiB.**
+* **The device's HQC key stays lazy.**
+* **`inbox_file` is kept.**
+
+## Step 10.8 in detail: SLH-DSA on the trust roots
+
+**Why scoped:** a signature is attacked when it is used, not by recording, so a broken signature can be replaced later by re-signing. What can't be re-signed easily is the **long-lived chains that clients pin**:
+* the ACL (the membership log, every version kept)
+* signed fs headers
+
+So these, and only these, gain a third, hash-based half: **SLH-DSA**, in one of NIST SP 800-230's smaller parameter sets for limited signing, at level 1 with SHAKE. The user chose these over FIPS 205's SHAKE-128s, whose signatures are 7,856 B. The sets allow at most 2^24 signatures per key, which suits keys that sign only ACL and header versions. Its security rests only on hash functions.
+
+**What stays as now:**
+* Device-level signatures: commits, checkpoints, sessions, events and db roots stay Ed25519 + ML-DSA-65. They are frequent, and SLH-DSA's 7.9 KB and slow signing would cost on every one.
+* Device certificates do too. They are re-issuable, and inside the ACL they are covered by the ACL's own signature. They add 7.9 KB each to an ACL that is already near its value limit.
+
+### 1. Spike (scratchpad, logged here)
+
+* **SP 800-230's status and its level-1 SHAKE sets:** final, or still the April 2026 draft? Log each set's parameters (n, h, d, h′, a, k, w), its signature size, and NIST's vectors if there are any.
+* **The crate:** RustCrypto `slh-dsa` 0.2.0 has only FIPS 205's twelve sets, and its parameter traits (`WotsParams`, `XmssParams`, `HypertreeParams`, `ForsParams`) are crate-private, so a new set can't be defined from outside. Check a newer release and upstream's issues and PRs for SP 800-230. Its KATs pass, and it builds for wasm32.
+* **The choice, in this order:**
+  1. **A release with the sets:** use it.
+  2. **Otherwise, a patch of the sets' type parameters** (`Shake<N, M>` plus the four trait impls), if every chosen set keeps FIPS 205's w = 16. Use it through `[patch.crates-io]` pinned to a commit, checked against NIST's vectors, and offered upstream as a PR. TECH_DEBT `TD-SLH-DSA-PATCH` drops it once a release has the sets.
+  3. **Otherwise** (another w, which the crate's WOTS+ fixes at 16, no vectors, or the sets withdrawn): use SHAKE-128s for now, and add a TECH_DEBT entry to switch. The log says why.
+* **Of the allowed sets,** the smallest signature whose signing in Node's wasm takes at most about 5 s.
+* **Timings:** keygen, signing and verifying in Rust and in Node's wasm, for the chosen set and for SHAKE-128s.
+* **The signature budget:** a key's trust-root signatures are at most the ACL versions plus the header versions it signs. The spike computes the bound from the server's limits, and the `spec:` commit caps the chains so that it stays under 2^24: ACL versions at most 2^22, and header versions per fs at most 2^22 divided by the configured fs count.
+
+### 2. `spec:` commit (formats.md §7, §9.2, §12.1; labels.md; suites.md)
+
+* **The public identity** gains `slh_pk[32]`: `format ‖ suite ‖ ed25519_pk ‖ ml-dsa-65_vk ‖ slh_pk`, 2,018 B. Its key is derived from the identity seed with `KDF("zen/v1/sig-slh-dsa", seed, "")`, expanded to SK.seed ‖ SK.prf ‖ PK.seed.
+* **A trust-root signature** (purposes `acl` and `fs-header`) is `hybrid signature ‖ SLH-DSA.Sign(SM)`. FIPS 205's deterministic variant, with an empty context. All three halves must verify.
+* **Other purposes are unchanged.**
+* **labels.md:** the derivation label, and which purposes are trust roots.
+* **suites.md:** the table's row for the trust roots.
+
+### 3. Code
+
+* **zen-core:**
+  * `sig.rs`: the SLH key in `SigningIdentity` and `PublicIdentity`
+  * `sign` and `verify` take the third half for the trust-root purposes
+  * the vectors regenerated
+* **zen-server:** ACL acceptance (§9.3 rule 2) and header verification check it.
+* **zen-client and packages/client:** ACL updates and header signing.
+* **zen-wasm:** the same, through the wasm.
+
+### Tests and controls
+
+* **Unit:**
+  * the third half verifies
+  * a signature with a broken SLH half is refused, and so is one without the half
+  * device purposes refuse a third half
+* **The server:** an ACL version signed without the SLH half is refused.
+* **End to end:**
+  * the ACL chain is walked
+  * a signed header is pinned
+  * the existing integrity tests pass
+* **Negative controls:**
+  1. the SLH half not checked: the broken-half test
+  2. the trust-root purposes not requiring it: the server's ACL test
+* **STATS:** the ACL version's growth (+7.9 KB, once per version), and the signing time an admin sees.
+
+**Defaults chosen (overridable):**
+* SLH-DSA on `acl` and `fs-header` only.
+* SP 800-230's level-1 SHAKE set with the smallest signature that signs in at most about 5 s in the wasm. The fallback is FIPS 205's SHAKE-128s, as the spike's order says.
+* The chains are capped so that a key never signs 2^24 times. A server refuses an ACL or header version past its cap (409).
+* Every identity carries the 32-byte SLH key, used only for these purposes.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.

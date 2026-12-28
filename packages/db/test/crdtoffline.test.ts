@@ -25,7 +25,9 @@ async function installation(): Promise<UnlockedFs> {
 beforeAll(async () => {
   // A 1 s horizon: an edit queued longer than that is refused (`stale_op`).
   w = await world({ limits: { claim_ttl_ms: 1000, crdt_horizon_secs: 1 } });
-  fs = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  fs = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   fs2 = await installation();
   fs3 = await installation();
 });

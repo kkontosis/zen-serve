@@ -31,7 +31,9 @@ beforeAll(async () => {
       sweep_interval_secs: 1,
     },
   });
-  admin = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  admin = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(() => w?.server.stop());
 

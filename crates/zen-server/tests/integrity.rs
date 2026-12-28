@@ -420,6 +420,16 @@ async fn header_put(
     header: &[u8],
     expect: Option<Vec<u8>>,
 ) -> Result<HeaderVersion, ApiErr> {
+    header_put_x(h, tok, header, expect, &[]).await
+}
+
+async fn header_put_x(
+    h: &Harness,
+    tok: &[u8],
+    header: &[u8],
+    expect: Option<Vec<u8>>,
+    extras: &[&[u8]],
+) -> Result<HeaderVersion, ApiErr> {
     h.call(
         "/v1/fs/header/put",
         Some(tok),
@@ -427,9 +437,207 @@ async fn header_put(
             fs: 1,
             header: header.to_vec(),
             expect,
+            extras: extras.iter().map(|e| ByteBuf::from(e.to_vec())).collect(),
         },
     )
     .await
+}
+
+async fn header_extras(h: &Harness, tok: &[u8], device: &DeviceSecret) -> Vec<Vec<u8>> {
+    let got: Header = h
+        .call(
+            "/v1/fs/header/get",
+            Some(tok),
+            &HeaderGet {
+                fs: 1,
+                device: Some(fp(device)),
+            },
+        )
+        .await
+        .unwrap();
+    got.extras.into_iter().map(|e| e.into_vec()).collect()
+}
+
+/// A device slot for `u`'s device, in its full form (formats.md §12.2).
+fn device_slot(fs: &zen_core::keys::FsKeys, d: &DeviceSecret, seed: &str) -> Vec<u8> {
+    let frodo = zen_core::kem::FrodoPublic::decode(d.frodo_public()).unwrap();
+    zen_core::keyslot::create_device(
+        fs,
+        &d.public(),
+        &frodo,
+        &mut zen_core::rng::DetRng::new(seed),
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn header_extras_follow_the_slots() {
+    use zen_core::header::FsHeader;
+    use zen_core::keyslot::{self, Unlock};
+    let w = world().await;
+    let (h, t) = (&w.h, &w.ta);
+    let keys = ckpt_keys();
+    let (sa, sb) = (
+        device_slot(&keys, &w.a.device, "a"),
+        device_slot(&keys, &w.b.device, "b"),
+    );
+    let (xa, xb) = (
+        keyslot::device_extra(&sa).unwrap().unwrap().to_vec(),
+        keyslot::device_extra(&sb).unwrap().unwrap().to_vec(),
+    );
+    let mut hd = FsHeader::new(&keys).unwrap();
+    hd.add_slot(sa.clone()).unwrap();
+    hd.add_slot(sb.clone()).unwrap();
+    let both = hd.encode().unwrap();
+    // A named extra missing, one no slot names, and one of the wrong size.
+    let other = keyslot::device_extra(&device_slot(&keys, &w.a.device, "other"))
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    for extras in [
+        vec![&xa[..]],
+        vec![&xa[..], &xb[..], &other[..]],
+        vec![&xa[..], &xb[..], &xb[..1000]],
+    ] {
+        assert_eq!(
+            code(header_put_x(h, t, &both, None, &extras).await),
+            (400, "bad_request".into())
+        );
+    }
+    assert_eq!(header_get(h, t).await.header, None);
+    let v1 = header_put_x(h, t, &both, None, &[&xb, &xa])
+        .await
+        .unwrap()
+        .version;
+    // Each device gets only its own; a plain get, none.
+    assert_eq!(header_extras(h, t, &w.a.device).await, vec![xa.clone()]);
+    assert_eq!(header_extras(h, &w.tb, &w.b.device).await, vec![xb.clone()]);
+    assert!(header_get(h, t).await.extras.is_empty());
+    // The device opens its slot from the header and its extra.
+    let mut back = FsHeader::decode(&header_get(h, t).await.header.unwrap()).unwrap();
+    assert_eq!(
+        back.attach_extras(&header_extras(h, t, &w.a.device).await),
+        1
+    );
+    let opened = back
+        .slots
+        .iter()
+        .find_map(|s| keyslot::open(s, Unlock::Device(&w.a.device)).ok())
+        .unwrap();
+    assert_eq!(*opened.to_bundle(), *keys.to_bundle());
+
+    // A next version (signed) drops b's slot: its extra goes; a's stays
+    // without being sent again.
+    let mut hd2 = FsHeader::new(&keys).unwrap();
+    hd2.add_slot(sa.clone()).unwrap();
+    let s1 = SignedHeader::sign(&w.a.id, 1, 1, [0; 32], hd2.encode().unwrap()).unwrap();
+    let v2 = header_put_x(h, t, &s1.encode(), Some(v1), &[])
+        .await
+        .unwrap()
+        .version;
+    assert_eq!(header_extras(h, t, &w.a.device).await, vec![xa.clone()]);
+    assert!(header_extras(h, &w.tb, &w.b.device).await.is_empty());
+    // b's old extra is gone: a header naming it again must send it.
+    let mut hd3 = FsHeader::new(&keys).unwrap();
+    hd3.add_slot(sa).unwrap();
+    hd3.add_slot(sb).unwrap();
+    let s2 = SignedHeader::sign(&w.a.id, 1, 2, s1.hash(), hd3.encode().unwrap()).unwrap();
+    assert_eq!(
+        code(header_put_x(h, t, &s2.encode(), Some(v2.clone()), &[]).await),
+        (400, "bad_request".into())
+    );
+    header_put_x(h, t, &s2.encode(), Some(v2), &[&xb])
+        .await
+        .unwrap();
+    assert_eq!(header_extras(h, &w.tb, &w.b.device).await, vec![xb]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn device_kems() {
+    let w = world().await;
+    let h = &w.h;
+    let put = |tok: Vec<u8>, dev: &DeviceSecret, kem: &[u8]| {
+        let req = DeviceKem {
+            device: fp(dev),
+            kem: kem.to_vec(),
+        };
+        async move {
+            h.call::<_, Empty>("/v1/devices/kem/put", Some(&tok), &req)
+                .await
+        }
+    };
+    // The first sign-in says the server lacks the key.
+    assert_eq!(h.session(&w.b).await.unwrap().device_kem, Some(false));
+    let (ka, kb) = (
+        w.a.device.frodo_public().to_vec(),
+        w.b.device.frodo_public().to_vec(),
+    );
+    // Another device's key, or a short one, is refused.
+    assert_eq!(
+        code(put(w.tb.clone(), &w.b.device, &ka).await),
+        (400, "bad_request".into())
+    );
+    assert_eq!(
+        code(put(w.tb.clone(), &w.b.device, &kb[1..]).await),
+        (400, "bad_request".into())
+    );
+    // Any member may upload a device's key: it checks itself.
+    put(w.ta.clone(), &w.b.device, &kb).await.unwrap();
+    put(w.tb.clone(), &w.b.device, &kb).await.unwrap();
+    assert_eq!(h.session(&w.b).await.unwrap().device_kem, Some(true));
+    // An unknown device, then the same device in the registry.
+    let dev = DeviceSecret::from_seed(&[0x61; 32]);
+    let kd = dev.frodo_public().to_vec();
+    assert_eq!(
+        code(put(w.tb.clone(), &dev, &kd).await),
+        (404, "not_found".into())
+    );
+    let cert = issue_device_cert(&w.b.id, &dev.public(), 1_700_000_000).unwrap();
+    let _: DeviceRegistered = h
+        .call(
+            "/v1/devices/register",
+            Some(&w.tb),
+            &DeviceRegister { cert },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        code(put(w.tb.clone(), &dev, &ka).await),
+        (400, "bad_request".into())
+    );
+    put(w.tb.clone(), &dev, &kd).await.unwrap();
+    let got: DeviceKems = h
+        .call(
+            "/v1/devices/kem/get",
+            Some(&w.tc),
+            &DevicesGet {
+                devices: vec![
+                    ByteBuf::from(fp(&dev)),
+                    ByteBuf::from(fp(&w.a.device)),
+                    ByteBuf::from(fp(&w.b.device)),
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        got.kems,
+        vec![
+            DeviceKem {
+                device: fp(&dev),
+                kem: kd
+            },
+            DeviceKem {
+                device: fp(&w.b.device),
+                kem: kb
+            },
+        ]
+    );
+    let many = DevicesGet {
+        devices: (0..65u8).map(|i| ByteBuf::from(vec![i; 32])).collect(),
+    };
+    let r: Result<DeviceKems, _> = h.call("/v1/devices/kem/get", Some(&w.ta), &many).await;
+    assert_eq!(code(r), (400, "bad_request".into()));
 }
 
 /// A header's bytes as far as the signed form checks them: version, suite
@@ -442,9 +650,16 @@ fn hdr(fs: u32, rest: &[u8]) -> Vec<u8> {
 }
 
 async fn header_get(h: &Harness, tok: &[u8]) -> Header {
-    h.call("/v1/fs/header/get", Some(tok), &HeaderGet { fs: 1 })
-        .await
-        .unwrap()
+    h.call(
+        "/v1/fs/header/get",
+        Some(tok),
+        &HeaderGet {
+            fs: 1,
+            device: None,
+        },
+    )
+    .await
+    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -549,14 +764,19 @@ async fn named_lease() {
     let l = lease(h, ta, 1, b"short", None, Some(100), false)
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(
-        lease(h, tb, 1, b"short", None, None, false)
-            .await
-            .unwrap()
-            .token,
-        l.token + 1
-    );
+    // Expiry is by the store's versions, whose clock can lag on an idle
+    // FoundationDB cluster (spec/OPS.md §3): poll with a deadline.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let taken = loop {
+        match lease(h, tb, 1, b"short", None, None, false).await {
+            Ok(t) => break t,
+            Err((412, b)) if b.code == "not_leader" && std::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
+            Err(e) => panic!("the expired lease wasn't taken: {e:?}"),
+        }
+    };
+    assert_eq!(taken.token, l.token + 1);
 
     // fs `write`, and the name's length.
     assert_eq!(

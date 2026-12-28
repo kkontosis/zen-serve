@@ -24,7 +24,9 @@ let admin: UnlockedFs;
 let dir: string;
 beforeAll(async () => {
   w = await world();
-  admin = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  admin = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   dir = await mkdtemp(join(tmpdir(), 'zen-sw-memory-'));
 });
 afterAll(async () => {

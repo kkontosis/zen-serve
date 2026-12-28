@@ -9,6 +9,7 @@
 
 use crate::encoding::lp;
 use crate::kdf::{Key32, kdf};
+use crate::kem;
 use crate::keys::FsKeys;
 use crate::labels;
 use crate::rng::{self, Rng};
@@ -17,7 +18,7 @@ use crate::token::TopicKeys;
 use crate::{Error, Result};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use x_wing::{Decapsulate, Decapsulator, KeyExport};
+use x_wing::{Decapsulator, KeyExport};
 use zeroize::Zeroizing;
 
 /// Record flag: shut down the socket's write side after this record.
@@ -33,10 +34,10 @@ pub const ABORT: u8 = 8;
 pub const RECORD_OVERHEAD: usize = 2 + 32 + ESCROW_LEN + TAG_LEN;
 /// Length of a kind-10 escrow: a sealed 32-byte key.
 pub const ESCROW_LEN: usize = seal::HEADER_LEN + 32 + seal::TAG_LEN;
-/// Length of an inbox public key (X-Wing encapsulation key).
-pub const INBOX_PUBLIC_LEN: usize = x_wing::ENCAPSULATION_KEY_SIZE;
-/// Length of an inbox encapsulation (X-Wing ciphertext).
-pub const INBOX_CT_LEN: usize = x_wing::CIPHERTEXT_SIZE;
+/// Length of an inbox public key: X-Wing's ‖ FrodoKEM's (formats.md §13.3).
+pub const INBOX_PUBLIC_LEN: usize = kem::XWING_EK_LEN + kem::FRODO_EK_LEN;
+/// Length of an inbox encapsulation: X-Wing's ciphertext ‖ FrodoKEM's.
+pub const INBOX_CT_LEN: usize = kem::XWING_CT_LEN + kem::FRODO_CT_LEN;
 
 const TAG_LEN: usize = 16;
 const RECORD_VERSION: u8 = 1;
@@ -338,12 +339,80 @@ pub fn reveal(
         .map_err(|_| Error::Decrypt)
 }
 
-/// The public key of an inbox from its 32-byte X-Wing decapsulation seed.
+/// An inbox's secret keys, from its 32-byte seed (formats.md §13.3): the
+/// seed is X-Wing's decapsulation key, and FrodoKEM's pair comes from
+/// `XOF88("zen/v1/svc-inbox-frodo", seed)`. Making it takes milliseconds, so a
+/// handler makes it once.
+pub struct InboxSecret {
+    x: x_wing::DecapsulationKey,
+    f: kem::FrodoKeys,
+}
+
+impl InboxSecret {
+    /// The keys of a seed.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        InboxSecret {
+            x: x_wing::DecapsulationKey::from(*seed),
+            f: kem::FrodoKeys::from_seed(&kem::xof88(labels::SVC_INBOX_FRODO, seed)),
+        }
+    }
+
+    /// The public key: `xwing_ek ‖ frodo_ek` (16,848 bytes).
+    pub fn public(&self) -> Vec<u8> {
+        let mut out = self.x.encapsulation_key().to_bytes().to_vec();
+        out.extend_from_slice(self.f.public());
+        out
+    }
+
+    /// Decapsulate a connection's inbox ciphertext.
+    pub fn decaps(&self, ct: &[u8], fs_id: u32, svc: &[u8], conn: &[u8; 16]) -> Result<InboxKey> {
+        if ct.len() != INBOX_CT_LEN {
+            return Err(Error::Format);
+        }
+        let (ct_x, ct_f) = ct.split_at(kem::XWING_CT_LEN);
+        let secret = kem::decaps(&self.x, &self.f, ct_x, ct_f)?;
+        Ok(inbox_key(&secret, fs_id, svc, conn))
+    }
+}
+
+/// The public key of an inbox from its 32-byte seed.
 pub fn inbox_public(seed: &[u8; 32]) -> Vec<u8> {
-    x_wing::DecapsulationKey::from(*seed)
-        .encapsulation_key()
-        .to_bytes()
-        .to_vec()
+    InboxSecret::from_seed(seed).public()
+}
+
+/// A parsed inbox public key, for encapsulating to it many times.
+pub struct InboxPublic {
+    x: x_wing::EncapsulationKey,
+    f: kem::FrodoPublic,
+}
+
+impl InboxPublic {
+    /// Decode `xwing_ek ‖ frodo_ek`.
+    pub fn decode(public: &[u8]) -> Result<Self> {
+        if public.len() != INBOX_PUBLIC_LEN {
+            return Err(Error::Format);
+        }
+        let (x, f) = public.split_at(kem::XWING_EK_LEN);
+        Ok(InboxPublic {
+            x: x_wing::EncapsulationKey::try_from(x).map_err(|_| Error::Format)?,
+            f: kem::FrodoPublic::decode(f)?,
+        })
+    }
+
+    /// Encapsulate for one connection: the ciphertext for the connection
+    /// record (`ct_x ‖ ct_f`) and the chunk key.
+    pub fn encaps(
+        &self,
+        fs_id: u32,
+        svc: &[u8],
+        conn: &[u8; 16],
+        rng: &mut dyn Rng,
+    ) -> Result<(Vec<u8>, InboxKey)> {
+        let e = kem::encaps(&self.x, &self.f, rng)?;
+        let mut ct = e.ct_x;
+        ct.extend_from_slice(&e.ct_f);
+        Ok((ct, inbox_key(&e.secret, fs_id, svc, conn)))
+    }
 }
 
 /// The key sealing one connection's input chunks.
@@ -363,13 +432,7 @@ pub fn inbox_encaps(
     conn: &[u8; 16],
     rng: &mut dyn Rng,
 ) -> Result<(Vec<u8>, InboxKey)> {
-    let ek = x_wing::EncapsulationKey::try_from(public).map_err(|_| Error::Format)?;
-    let randomness = Zeroizing::new(rng::array::<{ x_wing::ENCAPSULATION_RANDOMNESS_SIZE }>(
-        rng,
-    )?);
-    let (ct, ss) = ek.encapsulate_deterministic(&(*randomness).into());
-    let ss = Zeroizing::new(<[u8; 32]>::from(ss));
-    Ok((ct.to_vec(), inbox_key(&ss, fs_id, svc, conn)))
+    InboxPublic::decode(public)?.encaps(fs_id, svc, conn, rng)
 }
 
 /// Decapsulate a connection's inbox ciphertext with the inbox seed.
@@ -380,11 +443,7 @@ pub fn inbox_decaps(
     svc: &[u8],
     conn: &[u8; 16],
 ) -> Result<InboxKey> {
-    let ct = x_wing::Ciphertext::try_from(ct).map_err(|_| Error::Format)?;
-    let ss = Zeroizing::new(<[u8; 32]>::from(
-        x_wing::DecapsulationKey::from(*seed).decapsulate(&ct),
-    ));
-    Ok(inbox_key(&ss, fs_id, svc, conn))
+    InboxSecret::from_seed(seed).decaps(ct, fs_id, svc, conn)
 }
 
 fn chunk_nonce(off: u64) -> Nonce {

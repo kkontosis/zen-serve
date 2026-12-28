@@ -61,6 +61,9 @@ async fn world() -> World {
     let (admin, w, other) = (key(1), key(2), key(3));
     srv.claim(&admin, &[&w, &other]).await;
     let a = srv.session(&admin).await;
+    // Each device publishes its FrodoKEM key at its first sign-in.
+    srv.session(&w).await;
+    srv.session(&other).await;
     a.fs(1)
         .init_for(&[admin.public(), w.public(), other.public()], false)
         .await

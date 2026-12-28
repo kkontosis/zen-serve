@@ -69,6 +69,8 @@ async fn world() -> World {
     let (admin, w) = (key(1), key(2));
     srv.claim(&admin, &[&w]).await;
     let a = srv.session(&admin).await;
+    // The writer publishes its FrodoKEM key at its first sign-in.
+    srv.session(&w).await;
     a.fs(1)
         .init_for(&[admin.public(), w.public()], false)
         .await

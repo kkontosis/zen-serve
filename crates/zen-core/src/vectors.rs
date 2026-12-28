@@ -166,7 +166,10 @@ fn keyslot_vectors() -> Result<Value> {
     )?;
     let (rec, rkey) = keyslot::create_recovery(&fs, &mut DetRng::new("slot-recovery"))?;
     let dev = fixture_device();
-    let devslot = keyslot::create_device(&fs, &dev.public(), &mut DetRng::new("slot-device"))?;
+    let frodo = crate::kem::FrodoPublic::decode(dev.frodo_public())?;
+    let devslot =
+        keyslot::create_device(&fs, &dev.public(), &frodo, &mut DetRng::new("slot-device"))?;
+    let (compact, extra) = devslot.split_at(keyslot::DEVICE_SLOT_LEN);
     // Sanity: every slot opens to the same bundle.
     for (slot, unlock) in [
         (&pass, Unlock::Passphrase(FIXTURE_PASSPHRASE)),
@@ -182,7 +185,8 @@ fn keyslot_vectors() -> Result<Value> {
                        "slot": h(&pass)},
         "recovery": {"rng_seed": "slot-recovery", "recovery_key": h(rkey.as_ref()), "slot": h(&rec)},
         "device": {"rng_seed": "slot-device", "device_rng_seed": "device",
-                   "device_public": h(&dev.public().encode()), "slot": h(&devslot)},
+                   "device_public": h(&dev.public().encode()), "frodo_public": h(dev.frodo_public()),
+                   "slot": h(compact), "extra": h(extra)},
     }))
 }
 

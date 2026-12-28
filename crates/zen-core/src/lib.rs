@@ -15,6 +15,7 @@ pub mod fs;
 pub mod header;
 pub mod integrity;
 pub mod kdf;
+pub mod kem;
 pub mod keys;
 pub mod keyslot;
 pub mod labels;

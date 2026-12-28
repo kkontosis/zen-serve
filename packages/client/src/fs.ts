@@ -45,20 +45,47 @@ const headerStore = (id: number) => `fs/${id}`;
 const HEADER_KEY = utf8('header');
 const FS_LAYER = 2;
 
-/** The stored copy: `u32 len ‖ header ‖ version`. */
-function packHeader(header: Uint8Array, version: Uint8Array): Uint8Array {
-  const out = new Uint8Array(4 + header.length + version.length);
-  new DataView(out.buffer).setUint32(0, header.length);
+/**
+ * The stored copy: `u32 len ‖ header ‖ u16 n ‖ n × (u32 len ‖ extra) ‖
+ * version`, with the device slots' extras (formats.md §12.2).
+ */
+function packHeader(header: Uint8Array, version: Uint8Array, extras: Uint8Array[]): Uint8Array {
+  const n = 6 + header.length + extras.reduce((a, e) => a + 4 + e.length, 0) + version.length;
+  const out = new Uint8Array(n);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, header.length);
   out.set(header, 4);
-  out.set(version, 4 + header.length);
+  let at = 4 + header.length;
+  v.setUint16(at, extras.length);
+  at += 2;
+  for (const e of extras) {
+    v.setUint32(at, e.length);
+    out.set(e, at + 4);
+    at += 4 + e.length;
+  }
+  out.set(version, at);
   return out;
 }
 
-function unpackHeader(b: Uint8Array): { header: Uint8Array; version: Uint8Array } | undefined {
-  if (b.length < 4) return undefined;
-  const n = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(0);
-  if (4 + n > b.length) return undefined;
-  return { header: b.subarray(4, 4 + n), version: b.subarray(4 + n) };
+function unpackHeader(
+  b: Uint8Array,
+): { header: Uint8Array; version: Uint8Array; extras: Uint8Array[] } | undefined {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 6) return undefined;
+  const n = v.getUint32(0);
+  if (6 + n > b.length) return undefined;
+  let at = 4 + n;
+  const count = v.getUint16(at);
+  at += 2;
+  const extras: Uint8Array[] = [];
+  for (let i = 0; i < count; i++) {
+    if (at + 4 > b.length) return undefined;
+    const len = v.getUint32(at);
+    if (at + 4 + len > b.length) return undefined;
+    extras.push(b.subarray(at + 4, at + 4 + len));
+    at += 4 + len;
+  }
+  return { header: b.subarray(4, 4 + n), version: b.subarray(at), extras };
 }
 
 /** Options of `unlock` and `header`. */
@@ -69,6 +96,11 @@ export interface HeaderOptions {
    * fs layer, which needs the keys being unlocked.
    */
   local?: SealedStore;
+  /**
+   * A device fingerprint: also fetch the extras of its device slots
+   * (formats.md §12.2), which a device slot needs to open.
+   */
+  device?: Uint8Array;
 }
 
 /** A filesystem, before unlocking. */
@@ -111,10 +143,11 @@ export class Fs {
         'the header store cannot have the fs layer: it needs the keys it unlocks',
       );
     }
-    let r: { header?: Uint8Array; version?: Uint8Array };
+    let r: { header?: Uint8Array; version?: Uint8Array; extras?: Uint8Array[] };
     try {
       r = await this.session.call('/v1/fs/header/get', zw.encodeHeaderGet, zw.decodeHeader, {
         fs: this.id,
+        ...(opts.device ? { device: opts.device } : {}),
       });
     } catch (e) {
       if (!local || !isCode(e, 'network')) throw e;
@@ -122,15 +155,16 @@ export class Fs {
       const kept = await local.get(headerStore(this.id), HEADER_KEY);
       const u = kept && unpackHeader(kept);
       if (!u) throw e;
-      return this.decodeHeader(u.header, u.version, true);
+      return this.decodeHeader(u.header, u.version, u.extras, true);
     }
     if (!r.header || !r.version) {
       // No header at all after a pinned signed one: withheld.
       await this.integrityRef?.checkHeader(undefined);
       return undefined;
     }
-    const stored = await this.decodeHeader(r.header, r.version);
-    if (local) await this.keepHeader(local, r.header, r.version);
+    const extras = r.extras ?? [];
+    const stored = await this.decodeHeader(r.header, r.version, extras);
+    if (local) await this.keepHeader(local, r.header, r.version, extras);
     return stored;
   }
 
@@ -142,6 +176,7 @@ export class Fs {
   private async decodeHeader(
     bytes: Uint8Array,
     version: Uint8Array,
+    extras: Uint8Array[],
     offline = false,
   ): Promise<StoredHeader> {
     let inner = bytes;
@@ -180,12 +215,19 @@ export class Fs {
       header.free();
       throw new ZenError(0, 'format', `header of fs ${header.fsId} served for fs ${this.id}`);
     }
+    // An extra no slot names is ignored; a tampered one fails its slot's open.
+    if (extras.length) header.attachExtras(extras);
     return { header, version: version.slice(), ...(signed ? { signed } : {}) };
   }
 
-  /** @internal Keep a copy of the header for offline unlocks. */
-  async keepHeader(local: SealedStore, header: Uint8Array, version: Uint8Array): Promise<void> {
-    await local.put(headerStore(this.id), HEADER_KEY, packHeader(header, version));
+  /** @internal Keep a copy of the header, with its extras, for offline unlocks. */
+  async keepHeader(
+    local: SealedStore,
+    header: Uint8Array,
+    version: Uint8Array,
+    extras: Uint8Array[],
+  ): Promise<void> {
+    await local.put(headerStore(this.id), HEADER_KEY, packHeader(header, version, extras));
   }
 
   /** Delete the header `unlock({local})` kept (at sign-out). */
@@ -228,7 +270,13 @@ export class Fs {
       '/v1/fs/header/put',
       zw.encodeHeaderPut,
       zw.decodeHeaderVersion,
-      { fs: this.id, header: bytes, ...(expect ? { expect } : {}) },
+      {
+        fs: this.id,
+        header: bytes,
+        ...(expect ? { expect } : {}),
+        // The full device slots' extras; the server keeps those it holds.
+        extras: header.extras(),
+      },
     );
     if (!next) return { version: r.version, bytes };
     await this.integrityRef?.checkHeader(next);
@@ -266,9 +314,16 @@ export class Fs {
    * unlock (zendb.md §9.3).
    */
   async unlock(how?: Unlock, opts: HeaderOptions = {}): Promise<UnlockedFs> {
-    const stored = await this.header(opts);
+    const device = how && 'device' in how ? how.device.fingerprint : undefined;
+    const stored = await this.header({ ...opts, ...(device ? { device } : {}) });
     if (!stored) throw new ZenError(404, 'not_found', `fs ${this.id} has no header`);
-    const keys = openHeader(stored.header, how ?? this.fromSession());
+    let keys: FsKeys | undefined;
+    try {
+      keys = openHeader(stored.header, how ?? this.fromSession());
+    } catch (e) {
+      stored.header.free();
+      throw e;
+    }
     if (!keys) {
       stored.header.free();
       throw new ZenError(0, 'decrypt', 'no keyslot opens with this secret');
@@ -276,6 +331,7 @@ export class Fs {
     if (keys.fsId !== this.id) throw new ZenError(0, 'format', 'a keyslot of another fs');
     const u = new UnlockedFs(this, keys, stored);
     u.local = opts.local;
+    u.device = device;
     return u;
   }
 
@@ -316,7 +372,17 @@ export function openHeader(h: FsHeader, how: Unlock): FsKeys | undefined {
   if ('device' in how) {
     const fp = how.device.fingerprint;
     const mine = slotsOf(h, SlotType.device).filter((s) => equal(zw.deviceSlotRecipient(s), fp));
-    return tryEach(mine, (s) => zw.openDeviceSlot(s, how.device));
+    const full = mine.filter((s) => zw.deviceSlotHasExtra(s));
+    if (mine.length && !full.length) {
+      // The server keeps each slot's FrodoKEM ciphertext beside the header
+      // (formats.md §12.2): it withheld or altered this device's.
+      throw new ZenError(
+        0,
+        'no_extra',
+        "no keyslot extra of this device came with the header (withheld or altered): its slot can't open",
+      );
+    }
+    return tryEach(full, (s) => zw.openDeviceSlot(s, how.device));
   }
   if ('prfOutput' in how) {
     const id = how.credentialId;
@@ -347,6 +413,8 @@ export class UnlockedFs {
   private readonly epoch: number;
   /** @internal Where `unlock` keeps the header, refreshed when it changes. */
   local: SealedStore | undefined;
+  /** @internal The device that unlocked it, whose slots' extras are fetched. */
+  device: Uint8Array | undefined;
   /** KV access (stored keys are PRF tokens of path elements). */
   readonly kv: Kv;
 
@@ -515,7 +583,8 @@ export class UnlockedFs {
     attempts: number,
   ): Promise<void> {
     for (let i = 1; ; i++) {
-      const fresh = await this.fs.header();
+      // With the unlocking device's extras, so the copy kept offline opens.
+      const fresh = await this.fs.header(this.device ? { device: this.device } : {});
       if (!fresh) throw new ZenError(404, 'not_found', 'the header is gone');
       // Once signed, every successor is signed: check for the signer first.
       const signing = sign || fresh.signed !== undefined;
@@ -535,7 +604,9 @@ export class UnlockedFs {
           version: w.version,
           ...(w.signed ? { signed: w.signed } : {}),
         };
-        if (this.local) await this.fs.keepHeader(this.local, w.bytes, w.version);
+        if (this.local) {
+          await this.fs.keepHeader(this.local, w.bytes, w.version, fresh.header.extras());
+        }
         return;
       } catch (e) {
         if (!(e instanceof ZenError && e.code === 'version_mismatch') || i >= attempts) throw e;
@@ -566,9 +637,15 @@ export class UnlockedFs {
     return r.recoveryKey;
   }
 
-  /** Add a slot for a device (its encoded public key, verified through the ACL). */
-  addDevice(devicePublic: Uint8Array) {
-    return this.addSlot(zw.createDeviceSlot(this.sealKeys(), devicePublic));
+  /**
+   * Add a slot for a device (its encoded public key, verified through the
+   * ACL). Its FrodoKEM key is `kem`, or fetched from the server, where the
+   * device published it at its first sign-in (`no_kem` until then). Either
+   * way it must be the one the device's public key names.
+   */
+  async addDevice(devicePublic: Uint8Array, kem?: Uint8Array): Promise<Uint8Array> {
+    kem ??= (await this.session.deviceKems([devicePublic]))[0]!;
+    return this.addSlot(zw.createDeviceSlot(this.sealKeys(), devicePublic, kem));
   }
 
   /** Add a slot for a passkey's PRF output (`session.registerPasskey({prf: true})`). */

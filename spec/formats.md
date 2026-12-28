@@ -138,7 +138,7 @@ HE(b) = BLAKE3.derive_key("zen/v1/event-chain", b)          b: the whole plainte
 off  len   field
   0    1   format_version = 1
   1    1   suite          = 1
-  2    1   slot_type      1 = passphrase, 2 = recovery key, 3 = X-Wing device, 4 = WebAuthn PRF,
+  2    1   slot_type      1 = passphrase, 2 = recovery key, 3 = device (§7.6), 4 = WebAuthn PRF,
                           5 = OPAQUE export key
   3    1   reserved       = 0
   4   16   slot_id        random
@@ -153,13 +153,13 @@ off  len   field
 |---|---|---|---|
 | 1 passphrase | `u32 m_cost_kib ‖ u32 t_cost ‖ u32 p_cost ‖ salt[32]` | `Argon2id(passphrase, salt, m, t, p, out=32)` | 176 B |
 | 2 recovery | (none) | the 32-byte recovery key | 132 B |
-| 3 device | `recipient_fp[32] ‖ xwing_ct[1120]` | X-Wing shared secret | 1284 B |
+| 3 device | `recipient_fp[32] ‖ xwing_ct[1120] ‖ frodo_ct_fp[32]` | the combined KEM's secret (§7.6) | 1316 B, plus its extra (15,792 B) beside the header |
 | 4 WebAuthn PRF | `credential_id[32] ‖ prf_salt[32]` | the passkey's 32-byte PRF output for `prf_salt` | 196 B |
 | 5 OPAQUE export key | `credential_id[32]` | `BLAKE3.derive_key("zen/v1/opaque-keyslot", export_key[64])` | 164 B |
 
 * **Argon2id parameters** are authenticated in the AAD and feed the KEK, so altering them breaks the slot.
 * **Creation** requires m ≥ 65536 KiB (64 MiB), t ≥ 1 and 1 ≤ p ≤ 4. Recommended: native 1 GiB/t=4, browser 256 MiB/t=3, p=1. **Opening** enforces a ceiling of m ≤ 4194304 KiB (4 GiB), 1 ≤ t ≤ 16 and 1 ≤ p ≤ 4, because the stored parameters come from the untrusted server and would otherwise let it make unlocking hang or run out of memory. Within the ceiling, any stored parameters are accepted (lower ones only weaken the user's own slot, and they're authenticated).
-* **Device slots** wrap only to a device key verified by certificate and out-of-band fingerprint (G1). `recipient_fp` lets a device find its own slot.
+* **Device slots** wrap only to a device key verified by certificate and out-of-band fingerprint (G1). `recipient_fp` lets a device find its own slot. The slot is encapsulated to both of the device's KEM keys (§7.6): X-Wing's ciphertext is in the slot, and FrodoKEM's, 15,792 bytes, is the slot's **extra**, stored beside the header and named by `frodo_ct_fp = FP(frodo_ct)` (§12.2). The extra is needed to open the slot; `frodo_ct_fp` is in the AAD, so a substituted extra fails its fingerprint, and the combined secret hashes it in too.
 * **WebAuthn PRF slots** open with a passkey (auth.md §7.7). `credential_id` is the passkey's id in the server's credential store, `BLAKE3.derive_key("zen/v1/passkey-id", WebAuthn credential id)` (auth.md §4.1), which is also the `device_fp` of its sessions; it lets a client find the slot of a passkey. `prf_salt` is 32 random bytes chosen for the slot, passed to the authenticator as the PRF input (`extensions.prf.eval.first`, or per credential in `evalByCredential`); the secret is the 32-byte result (`prf.results.first`). WebAuthn already domain-separates the PRF input (the browser hashes it with the context `"WebAuthn PRF"`), and the result is specific to the credential and the salt, so the slot needs no label of its own. The server never sees the PRF result: it is a client extension output, not part of the signed authenticator data. A passkey whose authenticator doesn't support PRF can't have a slot; its user keeps another one.
 * **OPAQUE export-key slots** open with the password of an OPAQUE credential (sign-in method 3, auth.md §8.6). `credential_id` is the credential's id in the server's credential store, which is also the `device_fp` of its sessions; it lets a client find the slot of the credential it signed in with. `export_key` is the 64-byte export key that OPAQUE gives the client at registration and at every sign-in with that credential (RFC 9807 §6, `export_key`); the server never sees it. A new registration, which a password change is, gives a new export key even for the same password, so the client re-wraps the slot then. The slot's secret is a derivation of its own, so the export key can serve other uses.
 * The **recovery key** is 32 random bytes. Its human-readable encoding (word list or grouped base32) is defined by the client UI spec in a later milestone.
@@ -179,22 +179,27 @@ ed25519 secret = KDF("zen/v1/sig-ed25519",   seed, "")
 ml-dsa-65 ξ    = KDF("zen/v1/sig-ml-dsa-65", seed, "")    → ML-DSA.KeyGen_internal(ξ)
 ```
 
-A **device secret** (32 B) derives two keys:
+A **device secret** (32 B) derives three keys:
 
 ```
 identity seed = KDF("zen/v1/device-sig", secret, "")
-X-Wing seed   = KDF("zen/v1/device-kem", secret, "")      (the X-Wing decapsulation key)
+X-Wing seed   = KDF("zen/v1/device-kem", secret, "")             (the X-Wing decapsulation key)
+Frodo seed    = XOF88("zen/v1/device-kem-frodo", secret)          (FrodoKEM-976-SHAKE's s ‖ seedSE ‖ z, §7.6)
 ```
+
+`XOF88(label, key)` is the first 88 bytes of BLAKE3's extended output in `derive_key` mode over `key` (so its first 32 bytes are `KDF(label, key, "")`).
 
 ### 7.2 Encodings
 
 | Object | Layout | Size |
 |---|---|---|
 | public identity | `format ‖ suite ‖ ed25519_pk[32] ‖ ml-dsa-65_vk[1952]` | 1986 B |
-| device public | `public identity ‖ xwing_ek[1216]` | 3202 B |
+| device public | `public identity ‖ xwing_ek[1216] ‖ frodo_fp[32]` | 3234 B |
 | hybrid signature | `format ‖ suite ‖ ed25519_sig[64] ‖ ml-dsa-65_sig[3309]` | 3375 B |
 
 Fingerprints: `user_fp = FP(public identity)`, `device_fp = FP(device public)`.
+
+`frodo_fp = FP(frodo_ek)` names the device's FrodoKEM public key (15,632 B, §7.6), which is too large for a certificate in the ACL (§9: a signed ACL is one stored value of at most 100,000 B on FoundationDB). The key itself is stored beside the certificate (api.md §15.2) and checked against `frodo_fp` by whoever uses it.
 
 ### 7.3 Signing
 
@@ -209,8 +214,8 @@ sig = Ed25519.Sign(SM) ‖ ML-DSA-65.Sign_deterministic(SM, ctx = "")
 ### 7.4 Device certificate (G1)
 
 ```
-body = format ‖ suite ‖ user_fp[32] ‖ device_public[3202] ‖ u64(created_unix)     (3244 B)
-cert = body ‖ hybrid_signature("zen/v1/sig/device-cert", body)                   (6619 B)
+body = format ‖ suite ‖ user_fp[32] ‖ device_public[3234] ‖ u64(created_unix)     (3276 B)
+cert = body ‖ hybrid_signature("zen/v1/sig/device-cert", body)                   (6651 B)
 ```
 
 The verifier checks the signature with the expected user identity, **and** that `user_fp` in the body is that identity's fingerprint.
@@ -234,6 +239,25 @@ identity = the identity of `seed` (§7.1)
 * The public identity is a **verifier**: whoever holds it, the server included, can test password guesses offline at the cost of one Argon2id run each, exactly as with a passphrase keyslot.
 
 Vectors: `test-vectors/pwkey.json`.
+
+### 7.6 The combined KEM: X-Wing + FrodoKEM
+
+Keys at rest are wrapped to two KEMs at once, so an attacker must break both:
+* **X-Wing** (ML-KEM-768 + X25519, suites.md), as before;
+* **FrodoKEM-976-SHAKE**, the salted FrodoKEM of ISO/IEC 18033-2 Amd 2:2026, at NIST level 3. Its security rests on plain LWE, with no ring or module structure, so a weakness of structured lattices (ML-KEM's) doesn't carry over to it (suites.md, "Post-quantum status").
+
+```
+(ct_x, ss_x) = X-Wing.Encaps(ek_x)                        ct_x 1,120 B, ss_x 32 B
+(ct_f, ss_f) = FrodoKEM-976-SHAKE.Encaps(ek_f)            ct_f 15,792 B, ss_f 24 B
+secret       = KDF("zen/v1/kem-combine", ss_x, ss_f ‖ FP(ct_x) ‖ FP(ct_f) ‖ FP(ek_f))
+```
+
+* `ek_f` is 15,632 B. A FrodoKEM key pair comes from its 88-byte seed (`s ‖ seedSE ‖ z`, the randomness of `Frodo.KeyGen`), so a key pair is stored as its seed.
+* Each KEM is IND-CCA on its own. Hashing both ciphertexts into the secret (with FrodoKEM's public key; X-Wing binds its own) keeps the pair IND-CCA if either one holds.
+* Decapsulation is the reverse. FrodoKEM's implicit rejection gives a wrong `ss_f` for a tampered `ct_f`, so the secret is wrong and whatever it keys fails to open.
+* **Where it is used:** device keyslots (§6, type 3) and the sealed inbox (§13.3). The secret replaces the X-Wing shared secret there.
+
+Vectors: `test-vectors/keyslots.json` (the type-3 slot and its extra), `test-vectors/svc.json` (the inbox).
 
 ## 8. Not yet specified
 
@@ -474,7 +498,7 @@ G[i]  = u64le(first 8 bytes of BLAKE3.keyed_hash(K_cdc, u8(i)))      for i = 0 �
 
 ## 12. fs header
 
-The fs header holds an fs's keyslots (§6) and its epoch chain (§2, §4 kind 3). The server stores it as opaque bytes, with a version for compare-and-set (api.md §4.4); only an admin may write it.
+The fs header holds an fs's keyslots (§6) and its epoch chain (§2, §4 kind 3). The server stores it with a version for compare-and-set (api.md §4.4), and its device slots' FrodoKEM ciphertexts beside it (§12.2); only an admin may write it. The server reads it only to check the signed form (§12.1) and to list those slots.
 
 ```
 u8  header_version = 1 or 2
@@ -536,6 +560,15 @@ HH            = BLAKE3.derive_key("zen/v1/fs-header-chain", msg)
 
 Vectors: `test-vectors/header.json`; the signed form is in `test-vectors/integrity.json`. The ACL encoding (§9) has vectors too: `test-vectors/acl.json`.
 
+### 12.2 Slot extras
+
+A device slot's FrodoKEM ciphertext (§6, §7.6) is too large for the header, which is one stored value of at most 100,000 B on FoundationDB: 256 slots with it inline would be 4 MB. So it is the slot's **extra**, stored by the server beside the header and named by `frodo_ct_fp`.
+
+* **The extras of a header are exactly those its device slots name.** The server decodes the header (in either form) to list its type-3 slots (a header that doesn't decode names none), and on every `header/put` (api.md §4.4) it keeps the stored extras that the new header's slots name, stores the ones the put carries, and deletes the rest, in the header's transaction. A put that carries an extra no slot names, or leaves a named one missing, is refused.
+* **A client** sends an extra once, with the put that adds its slot. A device asks for the extras of the slots naming its `recipient_fp` with `header/get`, and opens its slot with its extra. A client that keeps a header for offline unlocks keeps its own extras with it.
+* **What the server can do with extras:** withhold one, which is a denial of service, the same as dropping the slot. It can't substitute one: an extra must hash to the `frodo_ct_fp` in the slot, whose AAD covers it.
+* **Leakage:** nothing beyond the slots'. Each extra is a FrodoKEM ciphertext of one slot.
+
 ## 13. Relayed services (svc.md)
 
 `svc` is the service id (a topic id), `conn` the 16-byte connection id. The **service key** of epoch `e` is
@@ -577,11 +610,19 @@ The first check makes the key commit to the record (Poly1305 alone doesn't bind 
 
 ### 13.3 Sealed inbox
 
-* **The inbox key pair.** The service's `inbox` key is the X-Wing (draft-connolly-cfrg-xwing-kem) key pair whose 32-byte decapsulation seed is chosen at random by the admin and kept sealed in the fs. The public key (1,216 bytes) goes in the service configuration.
-* **Per connection.** The owning node encapsulates once: `(ct, ss) = X-Wing.Encaps(inbox_pk)`. It stores `ct` (1,120 bytes) in the connection record (keyspace.md §3.9) and derives
+* **The inbox key pair.** The service's `inbox` key is a pair for the combined KEM (§7.6), made from a 32-byte seed that the admin chooses at random and keeps sealed in the fs:
 
   ```
-  K_in = KDF("zen/v1/svc-inbox", ss, u32(fs) ‖ lp(svc) ‖ conn)
+  X-Wing seed = seed                                   (the X-Wing decapsulation key)
+  Frodo seed  = XOF88("zen/v1/svc-inbox-frodo", seed)
+  inbox_pk    = xwing_ek[1216] ‖ frodo_ek[15632]       (16,848 B)
+  ```
+
+  The public key goes in the service configuration (svc.md §2).
+* **Per connection.** The owning node encapsulates once to both: `(ct_x, ss_x)` and `(ct_f, ss_f)`, combined into `secret` as §7.6 says. It stores `ct = ct_x ‖ ct_f` (16,912 bytes) in the connection record (keyspace.md §3.9) and derives
+
+  ```
+  K_in = KDF("zen/v1/svc-inbox", secret, u32(fs) ‖ lp(svc) ‖ conn)
   ```
 
 * **A sealed chunk.** Input at plaintext offset `off` is sealed as
@@ -591,7 +632,7 @@ The first check makes the key commit to the record (Poly1305 alone doesn't bind 
   ```
 
   and stored as `u8 1 ‖ ciphertext ‖ tag`. A plain chunk is `u8 0 ‖ data`. Offsets and `in_head` count plaintext bytes, and chunks don't overlap, so each nonce encrypts one chunk. A batch resent after `commit_unknown` reuses its offset only with the same bytes (svc.md §3).
-* **Opening.** A handler decapsulates `ct` with its seed, derives `K_in`, and opens each chunk at its offset. It checks that consecutive chunks are contiguous, so a dropped or reordered chunk fails.
+* **Opening.** A handler decapsulates both halves of `ct` with its seed, combines them, derives `K_in`, and opens each chunk at its offset. It checks that consecutive chunks are contiguous, so a dropped or reordered chunk fails.
 
 Vectors: `test-vectors/svc.json`.
 

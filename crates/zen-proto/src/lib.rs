@@ -424,6 +424,11 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub method: Option<String>,
+    /// Device sign-in: whether the server holds the device's FrodoKEM key
+    /// (spec/api.md §3.2, §15.2). The client publishes it when false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub device_kem: Option<bool>,
 }
 
 /// Max length of a normalized login name.
@@ -1091,6 +1096,11 @@ pub struct FsList {
 pub struct HeaderGet {
     /// fs_id.
     pub fs: u32,
+    /// A device fingerprint: return the extras of its device slots
+    /// (spec/formats.md §12.2).
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub device: Option<Vec<u8>>,
 }
 
 /// `POST /v1/fs/header/get` response.
@@ -1109,6 +1119,10 @@ pub struct Header {
     #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
     pub version: Option<Vec<u8>>,
+    /// The extras of the requested device's slots, in slot order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array[]", optional))]
+    pub extras: Vec<ByteBuf>,
 }
 
 /// `POST /v1/fs/header/put` request.
@@ -1129,6 +1143,10 @@ pub struct HeaderPut {
     #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
     pub expect: Option<Vec<u8>>,
+    /// Device slots' extras to store (spec/formats.md §12.2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array[]", optional))]
+    pub extras: Vec<ByteBuf>,
 }
 
 /// `POST /v1/fs/header/put` response.
@@ -3708,6 +3726,36 @@ pub struct DeviceInfo {
 pub struct DeviceList {
     /// Known devices, in request order.
     pub devices: Vec<DeviceInfo>,
+}
+
+/// `POST /v1/devices/kem/put` request (spec/api.md §15.2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct DeviceKem {
+    /// Device fingerprint.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub device: Vec<u8>,
+    /// Its FrodoKEM public key (spec/formats.md §7.2).
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub kem: Vec<u8>,
+}
+
+/// `POST /v1/devices/kem/get` response: the stored keys, in request order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct DeviceKems {
+    /// The devices that have one.
+    pub kems: Vec<DeviceKem>,
 }
 
 /// `POST /v1/lease` request (spec/api.md §16).

@@ -34,7 +34,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
   w = await world({ limits: { claim_ttl_ms: 1000 } });
-  await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   dir = await mkdtemp(join(tmpdir(), 'zen-loro-'));
 });
 afterAll(async () => {
@@ -344,7 +346,9 @@ describe('a snapshot larger than a commit goes to a file (§20.1, §20.2, §20.5
     small = await world({ limits: { max_commit_bytes: 64 * 1024, max_value_bytes: 16 * 1024 } });
     await small.session
       .fs(1)
-      .init((k) => [zw.createDeviceSlot(k, small.admin.device.devicePublic)]);
+      .init((k) => [
+        zw.createDeviceSlot(k, small.admin.device.devicePublic, small.admin.device.frodoPublic),
+      ]);
   });
   afterAll(() => small?.server.stop());
 

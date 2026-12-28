@@ -40,7 +40,9 @@ const files = new Map<string, Uint8Array>();
 
 beforeAll(async () => {
   w = await world();
-  admin = await w.session.fs(1).init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+  admin = await w.session
+    .fs(1)
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   tree = Tree.newId();
   const t = admin.tree(tree);
   const site = await t.mkdir(ROOT, 'site');
@@ -268,11 +270,13 @@ describe('enrollment', () => {
       type: 'zen-enroll-hello',
       devicePublic: d.devicePublic,
       fp: new Uint8Array(32),
+      kem: d.frodoPublic,
     };
     const sent: unknown[] = [];
     popup.postMessage = (m) => sent.push(m);
     appWin.deliver(hello, 'http://evil.test', popup);
     appWin.deliver(hello, content, {});
+    appWin.deliver({ ...hello, kem: undefined }, content, popup); // without its FrodoKEM key
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).toHaveLength(0);
     appWin.deliver(hello, content, popup);

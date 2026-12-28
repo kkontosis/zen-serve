@@ -63,7 +63,9 @@ describe('the compact chunk index', () => {
       w = await world({ limits: { max_value_bytes: 8192, max_commit_bytes: 2_000_000 } });
       ufs = await w.session
         .fs(1)
-        .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic)]);
+        .init((k) => [
+          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+        ]);
     });
     afterAll(() => w?.server.stop());
 
