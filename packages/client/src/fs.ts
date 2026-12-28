@@ -374,7 +374,7 @@ export function openHeader(h: FsHeader, how: Unlock): FsKeys | undefined {
     const mine = slotsOf(h, SlotType.device).filter((s) => equal(zw.deviceSlotRecipient(s), fp));
     const full = mine.filter((s) => zw.deviceSlotHasExtra(s));
     if (mine.length && !full.length) {
-      // The server keeps each slot's HQC ciphertext beside the header
+      // The server keeps each slot's FrodoKEM ciphertext beside the header
       // (formats.md §12.2): it withheld or altered this device's.
       throw new ZenError(
         0,
@@ -639,7 +639,7 @@ export class UnlockedFs {
 
   /**
    * Add a slot for a device (its encoded public key, verified through the
-   * ACL). Its HQC key is `kem`, or fetched from the server, where the
+   * ACL). Its FrodoKEM key is `kem`, or fetched from the server, where the
    * device published it at its first sign-in (`no_kem` until then). Either
    * way it must be the one the device's public key names.
    */

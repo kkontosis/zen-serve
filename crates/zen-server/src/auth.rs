@@ -423,7 +423,7 @@ pub async fn session(
     };
     let Cbor(mut session) =
         issue_session(&st, user_fp, device_fp, AuthMethod::DeviceKey, Some(signed)).await?;
-    // Tell the device whether to publish its HQC key (api.md §3.2).
+    // Tell the device whether to publish its FrodoKEM key (api.md §3.2).
     session.device_kem = Some(crate::integrity::has_device_kem(&st, &device_fp).await?);
     Ok(Cbor(session))
 }

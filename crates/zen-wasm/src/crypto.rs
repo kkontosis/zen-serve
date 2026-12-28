@@ -922,8 +922,8 @@ pub fn inbox_public(seed: &[u8]) -> R<Vec<u8>> {
     Ok(svc::inbox_public(&arr(seed)?))
 }
 
-/// An inbox's decapsulation keys, X-Wing's and HQC's, from its seed
-/// (formats.md §13.3). Secret. Made once per handler: HQC's key
+/// An inbox's decapsulation keys, X-Wing's and FrodoKEM's, from its seed
+/// (formats.md §13.3). Secret. Made once per handler: FrodoKEM's key
 /// generation takes milliseconds.
 #[wasm_bindgen]
 pub struct InboxSecret(svc::InboxSecret);
@@ -1024,14 +1024,14 @@ pub fn create_recovery_slot(keys: &FsKeys) -> R<JsValue> {
 }
 
 /// A device keyslot (type 3) for an encoded device public key and its
-/// HQC public key (`/v1/devices/kem/get`), which must be the one its
+/// FrodoKEM public key (`/v1/devices/kem/get`), which must be the one its
 /// certificate names. The slot is in its full form, with its extra
 /// (formats.md §12.2).
 #[wasm_bindgen(js_name = createDeviceSlot)]
-pub fn create_device_slot(keys: &FsKeys, device_public: &[u8], hqc_public: &[u8]) -> R<Vec<u8>> {
+pub fn create_device_slot(keys: &FsKeys, device_public: &[u8], frodo_public: &[u8]) -> R<Vec<u8>> {
     let dev = sig::DevicePublic::decode(device_public).map_err(core_err)?;
-    let hqc = zen_core::kem::HqcPublic::decode(hqc_public).map_err(core_err)?;
-    keyslot::create_device(&keys.0, &dev, &hqc, &mut OsRng).map_err(core_err)
+    let frodo = zen_core::kem::FrodoPublic::decode(frodo_public).map_err(core_err)?;
+    keyslot::create_device(&keys.0, &dev, &frodo, &mut OsRng).map_err(core_err)
 }
 
 /// A WebAuthn PRF keyslot (type 4).
@@ -1102,7 +1102,7 @@ pub fn device_slot_recipient(slot: &[u8]) -> R<Vec<u8>> {
     Ok(keyslot::device_recipient(slot).map_err(core_err)?.to_vec())
 }
 
-/// Whether a type-3 slot holds its extra, its HQC ciphertext
+/// Whether a type-3 slot holds its extra, its FrodoKEM ciphertext
 /// (formats.md §12.2): only then can it open.
 #[wasm_bindgen(js_name = deviceSlotHasExtra)]
 pub fn device_slot_has_extra(slot: &[u8]) -> R<bool> {
@@ -1389,17 +1389,17 @@ impl DeviceSecret {
     }
 
     /// The encoded device public key (identity, X-Wing key and the
-    /// HQC key's fingerprint).
+    /// FrodoKEM key's fingerprint).
     #[wasm_bindgen(getter, js_name = devicePublic)]
     pub fn device_public(&self) -> Vec<u8> {
         self.0.public().encode()
     }
 
-    /// The device's HQC public key (2,241 bytes), published with
+    /// The device's FrodoKEM public key (15,632 bytes), published with
     /// `/v1/devices/kem/put`.
-    #[wasm_bindgen(getter, js_name = hqcPublic)]
-    pub fn hqc_public(&self) -> Vec<u8> {
-        self.0.hqc_public().to_vec()
+    #[wasm_bindgen(getter, js_name = frodoPublic)]
+    pub fn frodo_public(&self) -> Vec<u8> {
+        self.0.frodo_public().to_vec()
     }
 
     /// The device fingerprint.

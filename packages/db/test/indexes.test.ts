@@ -24,7 +24,7 @@ beforeAll(async () => {
   w = await world({ limits: { max_range_items: 100 } });
   fs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(() => w?.server.stop());
 
@@ -365,7 +365,7 @@ describe('private index trees (§5.4)', () => {
       const f = await small.session
         .fs(1)
         .init((k) => [
-          zw.createDeviceSlot(k, small.admin.device.devicePublic, small.admin.device.hqcPublic),
+          zw.createDeviceSlot(k, small.admin.device.devicePublic, small.admin.device.frodoPublic),
         ]);
       const e = await code(
         Db.open(f, 'd', {

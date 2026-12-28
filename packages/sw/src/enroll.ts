@@ -197,8 +197,8 @@ export async function enrollPage(o: EnrollPageOptions): Promise<PageResult> {
           type: 'zen-enroll-hello',
           devicePublic: d.devicePublic,
           fp: d.fp,
-          // Its HQC key, for its keyslots: it hasn't signed in yet.
-          kem: d.secret.hqcPublic,
+          // Its FrodoKEM key, for its keyslots: it hasn't signed in yet.
+          kem: d.secret.frodoPublic,
         } satisfies EnrollMessage,
         origin,
       );
@@ -325,7 +325,7 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
 
     async function approve(pub: Uint8Array, kem: Uint8Array): Promise<Uint8Array> {
       const { cert, fp } = await o.session.approveDevice(pub, o.identity);
-      // Registered, so the server takes its HQC key (checked against the
+      // Registered, so the server takes its FrodoKEM key (checked against the
       // certificate), and later admins find it there.
       await o.session.putDeviceKem(fp, kem);
       for (const id of new Set(mounts.map((m) => m.fs))) {

@@ -395,7 +395,7 @@ pub struct ServiceConfig {
     /// Output is released by key reveal, so handlers can take over.
     #[serde(default = "yes")]
     pub resume: bool,
-    /// The inbox's public key (X-Wing's ‖ HQC's), in hex: input is
+    /// The inbox's public key (X-Wing's ‖ FrodoKEM's), in hex: input is
     /// sealed at rest (svc.md §9).
     #[serde(default, deserialize_with = "de_hex_opt")]
     pub inbox: Option<Vec<u8>>,
@@ -823,7 +823,7 @@ impl Config {
                 && k.len() != zen_core::svc::INBOX_PUBLIC_LEN
             {
                 return Err(format!(
-                    "{at}: inbox must be an inbox public key, X-Wing's and HQC's ({} bytes)",
+                    "{at}: inbox must be an inbox public key, X-Wing's and FrodoKEM's ({} bytes)",
                     zen_core::svc::INBOX_PUBLIC_LEN
                 ));
             }

@@ -28,7 +28,7 @@ pub const SIGNATURE_LEN: usize = 2 + ED25519_SIG_LEN + ML_DSA_65_SIG_LEN;
 pub const PUBLIC_IDENTITY_LEN: usize = 2 + 32 + ML_DSA_65_VK_LEN;
 /// X-Wing encapsulation key length.
 pub const XWING_EK_LEN: usize = x_wing::ENCAPSULATION_KEY_SIZE;
-/// Encoded device public key: `public_identity || xwing_ek[1216] || hqc_fp[32]`.
+/// Encoded device public key: `public_identity || xwing_ek[1216] || frodo_fp[32]`.
 pub const DEVICE_PUBLIC_LEN: usize = PUBLIC_IDENTITY_LEN + XWING_EK_LEN + 32;
 
 fn signed_message(purpose: &str, msg: &[u8]) -> Result<Vec<u8>> {
@@ -152,14 +152,14 @@ impl PublicIdentity {
 }
 
 /// A device's secret keys: a signing identity, an X-Wing decapsulation key and
-/// an HQC key pair, all derived from one 32-byte device secret
-/// (spec/formats.md §7.1). The HQC pair is made when first needed, since
-/// signing doesn't need it.
+/// a FrodoKEM key pair, all derived from one 32-byte device secret
+/// (spec/formats.md §7.1). The FrodoKEM pair is made when first needed, since
+/// signing doesn't need it and making it takes milliseconds.
 pub struct DeviceSecret {
     sig: SigningIdentity,
     kem: x_wing::DecapsulationKey,
-    hqc_seed: Key32,
-    hqc: std::sync::OnceLock<crate::kem::HqcKeys>,
+    frodo_seed: Zeroizing<[u8; crate::kem::FRODO_SEED_LEN]>,
+    frodo: std::sync::OnceLock<crate::kem::FrodoKeys>,
 }
 
 impl DeviceSecret {
@@ -170,8 +170,8 @@ impl DeviceSecret {
         DeviceSecret {
             sig: SigningIdentity::from_seed(&sig_seed),
             kem: x_wing::DecapsulationKey::from(*kem_seed),
-            hqc_seed: crate::kem::hqc_seed(labels::DEVICE_KEM_HQC, seed),
-            hqc: std::sync::OnceLock::new(),
+            frodo_seed: crate::kem::xof88(labels::DEVICE_KEM_FRODO, seed),
+            frodo: std::sync::OnceLock::new(),
         }
     }
 
@@ -190,16 +190,16 @@ impl DeviceSecret {
         &self.kem
     }
 
-    /// The device's HQC key pair.
-    pub fn hqc(&self) -> &crate::kem::HqcKeys {
-        self.hqc
-            .get_or_init(|| crate::kem::HqcKeys::from_seed(&self.hqc_seed))
+    /// The device's FrodoKEM key pair.
+    pub fn frodo(&self) -> &crate::kem::FrodoKeys {
+        self.frodo
+            .get_or_init(|| crate::kem::FrodoKeys::from_seed(&self.frodo_seed))
     }
 
-    /// The device's HQC public key (2,241 bytes), which the device
+    /// The device's FrodoKEM public key (15,632 bytes), which the device
     /// publishes beside its certificate (spec/api.md §15.2).
-    pub fn hqc_public(&self) -> &[u8] {
-        self.hqc().public()
+    pub fn frodo_public(&self) -> &[u8] {
+        self.frodo().public()
     }
 
     /// The public half.
@@ -207,7 +207,7 @@ impl DeviceSecret {
         DevicePublic {
             sig: self.sig.public(),
             kem: self.kem.encapsulation_key().clone(),
-            hqc_fp: self.hqc().fingerprint(),
+            frodo_fp: self.frodo().fingerprint(),
         }
     }
 }
@@ -217,15 +217,15 @@ impl DeviceSecret {
 pub struct DevicePublic {
     sig: PublicIdentity,
     kem: x_wing::EncapsulationKey,
-    hqc_fp: [u8; 32],
+    frodo_fp: [u8; 32],
 }
 
 impl DevicePublic {
-    /// Encode as `public_identity || xwing_ek || hqc_fp`.
+    /// Encode as `public_identity || xwing_ek || frodo_fp`.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = self.sig.encode();
         out.extend_from_slice(&self.kem.to_bytes());
-        out.extend_from_slice(&self.hqc_fp);
+        out.extend_from_slice(&self.frodo_fp);
         out
     }
 
@@ -235,11 +235,11 @@ impl DevicePublic {
             return Err(Error::Format);
         }
         let (sig, rest) = bytes.split_at(PUBLIC_IDENTITY_LEN);
-        let (kem, hqc_fp) = rest.split_at(XWING_EK_LEN);
+        let (kem, frodo_fp) = rest.split_at(XWING_EK_LEN);
         Ok(DevicePublic {
             sig: PublicIdentity::decode(sig)?,
             kem: x_wing::EncapsulationKey::try_from(kem).map_err(|_| Error::Format)?,
-            hqc_fp: hqc_fp.try_into().map_err(|_| Error::Format)?,
+            frodo_fp: frodo_fp.try_into().map_err(|_| Error::Format)?,
         })
     }
 
@@ -257,9 +257,9 @@ impl DevicePublic {
         &self.kem
     }
 
-    /// `FP` of the device's HQC public key, which its certificate names.
-    pub fn hqc_fp(&self) -> [u8; 32] {
-        self.hqc_fp
+    /// `FP` of the device's FrodoKEM public key, which its certificate names.
+    pub fn frodo_fp(&self) -> [u8; 32] {
+        self.frodo_fp
     }
 }
 

@@ -221,8 +221,8 @@ fn keyslots_reject_wrong_secrets() {
     let other = DeviceSecret::generate(&mut DetRng::new("other-device"))
         .unwrap()
         .0;
-    let hqc = zen_core::kem::HqcPublic::decode(dev.hqc_public()).unwrap();
-    let dslot = keyslot::create_device(&fs, &dev.public(), &hqc, &mut DetRng::new("d")).unwrap();
+    let frodo = zen_core::kem::FrodoPublic::decode(dev.frodo_public()).unwrap();
+    let dslot = keyslot::create_device(&fs, &dev.public(), &frodo, &mut DetRng::new("d")).unwrap();
     assert_eq!(
         dslot.len(),
         keyslot::DEVICE_SLOT_LEN + keyslot::DEVICE_EXTRA_LEN
@@ -232,10 +232,10 @@ fn keyslots_reject_wrong_secrets() {
         Some(Error::Decrypt)
     );
     assert!(keyslot::open(&dslot, Unlock::Device(&dev)).is_ok());
-    // Another device's HQC key isn't the one the certificate names.
-    let wrong_hqc = zen_core::kem::HqcPublic::decode(other.hqc_public()).unwrap();
+    // Another device's FrodoKEM key isn't the one the certificate names.
+    let wrong_frodo = zen_core::kem::FrodoPublic::decode(other.frodo_public()).unwrap();
     assert_eq!(
-        keyslot::create_device(&fs, &dev.public(), &wrong_hqc, &mut DetRng::new("d")).err(),
+        keyslot::create_device(&fs, &dev.public(), &wrong_frodo, &mut DetRng::new("d")).err(),
         Some(Error::Param)
     );
     // Without its extra, the slot doesn't open; with a tampered one, or
@@ -254,7 +254,8 @@ fn keyslots_reject_wrong_secrets() {
         keyslot::open(&bad, Unlock::Device(&dev)).err(),
         Some(Error::Param)
     );
-    let dslot2 = keyslot::create_device(&fs, &dev.public(), &hqc, &mut DetRng::new("d2")).unwrap();
+    let dslot2 =
+        keyslot::create_device(&fs, &dev.public(), &frodo, &mut DetRng::new("d2")).unwrap();
     let extra2 = keyslot::device_extra(&dslot2).unwrap().unwrap();
     let mut swapped = compact.clone();
     swapped.extend_from_slice(extra2);

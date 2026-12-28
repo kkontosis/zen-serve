@@ -440,7 +440,7 @@ impl SignedHeader {
 }
 
 /// The device slots of stored header bytes (either form), as
-/// `(recipient_fp, hqc_ct_fp)` in slot order: what the server reads to keep
+/// `(recipient_fp, frodo_ct_fp)` in slot order: what the server reads to keep
 /// the slots' extras (spec/formats.md §12.2). Fails unless the header decodes.
 pub fn device_slots(bytes: &[u8]) -> Result<Vec<([u8; 32], [u8; 32])>> {
     let inner;

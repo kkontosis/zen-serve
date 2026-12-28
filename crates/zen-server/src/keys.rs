@@ -45,7 +45,7 @@ pub fn header(fs: u32) -> Vec<u8> {
     Key::new().str("hdr").int(fs.into()).finish()
 }
 
-/// A device slot's extra, its HQC ciphertext (formats.md §12.2).
+/// A device slot's extra, its FrodoKEM ciphertext (formats.md §12.2).
 pub fn header_extra(fs: u32, fp: &[u8; 32]) -> Vec<u8> {
     Key::new().str("hdrx").int(fs.into()).bytes(fp).finish()
 }
@@ -629,7 +629,7 @@ pub fn device(dev: &[u8]) -> Vec<u8> {
     Key::new().str("dv").bytes(dev).finish()
 }
 
-/// A device's HQC public key (api.md §15.2).
+/// A device's FrodoKEM public key (api.md §15.2).
 pub fn device_kem(dev: &[u8]) -> Vec<u8> {
     Key::new().str("dkem").bytes(dev).finish()
 }

@@ -48,8 +48,8 @@ pub struct MemberInfo {
     pub identity: PublicIdentity,
     /// Fingerprints of the certified devices.
     pub devices: HashSet<Fp>,
-    /// Each certified device's `hqc_fp` (formats.md §7.2), by device.
-    pub hqc: HashMap<Fp, Fp>,
+    /// Each certified device's `frodo_fp` (formats.md §7.2), by device.
+    pub frodo: HashMap<Fp, Fp>,
 }
 
 /// A topic grant.
@@ -123,12 +123,12 @@ impl AclState {
                 .map_err(|_| bad_request("bad member identity"))?;
             let user = identity.fingerprint();
             let mut devices = HashSet::new();
-            let mut hqc = HashMap::new();
+            let mut frodo = HashMap::new();
             for cert in &m.devices {
                 let (device, _) = verify_device_cert(&identity, cert)
                     .map_err(|_| bad_request("device certificate does not verify"))?;
                 devices.insert(device.fingerprint());
-                hqc.insert(device.fingerprint(), device.hqc_fp());
+                frodo.insert(device.fingerprint(), device.frodo_fp());
             }
             if members
                 .insert(
@@ -136,7 +136,7 @@ impl AclState {
                     MemberInfo {
                         identity,
                         devices,
-                        hqc,
+                        frodo,
                     },
                 )
                 .is_some()
@@ -475,7 +475,7 @@ pub async fn header_get(
     }))
 }
 
-/// The `(recipient_fp, hqc_ct_fp)` of a header's device slots. A header that
+/// The `(recipient_fp, frodo_ct_fp)` of a header's device slots. A header that
 /// doesn't decode names none (spec/formats.md §12.2).
 fn named_extras(header: &[u8]) -> Vec<([u8; 32], [u8; 32])> {
     zen_core::header::device_slots(header).unwrap_or_default()
@@ -530,7 +530,7 @@ pub async fn header_put(
     let mut sent = std::collections::BTreeSet::new();
     for e in &req.extras {
         if e.len() != zen_core::keyslot::DEVICE_EXTRA_LEN {
-            return Err(bad_request("an extra must be an HQC ciphertext"));
+            return Err(bad_request("an extra must be a FrodoKEM ciphertext"));
         }
         let fp = zen_core::kdf::fingerprint(e);
         if !named.contains(&fp) {

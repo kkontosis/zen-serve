@@ -17,7 +17,7 @@ beforeAll(async () => {
   w = await world();
   fs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
 });
 afterAll(async () => {
   console.log(['', '| What | ms (median) |', '|---|---|', ...lines].join('\n'));

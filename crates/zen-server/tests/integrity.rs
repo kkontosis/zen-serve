@@ -460,9 +460,14 @@ async fn header_extras(h: &Harness, tok: &[u8], device: &DeviceSecret) -> Vec<Ve
 
 /// A device slot for `u`'s device, in its full form (formats.md §12.2).
 fn device_slot(fs: &zen_core::keys::FsKeys, d: &DeviceSecret, seed: &str) -> Vec<u8> {
-    let hqc = zen_core::kem::HqcPublic::decode(d.hqc_public()).unwrap();
-    zen_core::keyslot::create_device(fs, &d.public(), &hqc, &mut zen_core::rng::DetRng::new(seed))
-        .unwrap()
+    let frodo = zen_core::kem::FrodoPublic::decode(d.frodo_public()).unwrap();
+    zen_core::keyslot::create_device(
+        fs,
+        &d.public(),
+        &frodo,
+        &mut zen_core::rng::DetRng::new(seed),
+    )
+    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -564,8 +569,8 @@ async fn device_kems() {
     // The first sign-in says the server lacks the key.
     assert_eq!(h.session(&w.b).await.unwrap().device_kem, Some(false));
     let (ka, kb) = (
-        w.a.device.hqc_public().to_vec(),
-        w.b.device.hqc_public().to_vec(),
+        w.a.device.frodo_public().to_vec(),
+        w.b.device.frodo_public().to_vec(),
     );
     // Another device's key, or a short one, is refused.
     assert_eq!(
@@ -582,7 +587,7 @@ async fn device_kems() {
     assert_eq!(h.session(&w.b).await.unwrap().device_kem, Some(true));
     // An unknown device, then the same device in the registry.
     let dev = DeviceSecret::from_seed(&[0x61; 32]);
-    let kd = dev.hqc_public().to_vec();
+    let kd = dev.frodo_public().to_vec();
     assert_eq!(
         code(put(w.tb.clone(), &dev, &kd).await),
         (404, "not_found".into())

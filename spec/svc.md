@@ -32,8 +32,8 @@ A service is a `[[service]]` table in the server configuration. **Every node car
 | `handshake_secs` | a connection with no committed step this long after accept is aborted | 30 |
 | `idle_secs` | a connection with no input and no output for this long, and no bytes waiting, is aborted; `0` turns it off | 300 |
 | `resume` | output is released by key reveal (§5), so another handler can take over (§6) | true |
-| `inbox` | the inbox's public key, X-Wing's ‖ HQC's (hex, 3,457 bytes, formats.md §13.3): input is sealed at rest (§9). Another length is refused at start | none |
-| `inbox_file` | instead of `inbox`, a file holding that key in binary (3,457 bytes), for a TOML without 6,914 hex digits; a relative path is from the server's working directory, as the other paths are. Both set, an unreadable file, or another length is refused at start | none |
+| `inbox` | the inbox's public key, X-Wing's ‖ FrodoKEM's (hex, 16,848 bytes, formats.md §13.3): input is sealed at rest (§9). Another length is refused at start | none |
+| `inbox_file` | instead of `inbox`, a file holding that key in binary (16,848 bytes), for a TOML without 33,696 hex digits; a relative path is from the server's working directory, as the other paths are. Both set, an unreadable file, or another length is refused at start | none |
 
 * **Rights** are topic rights on `id` (api.md §1, formats.md §3.3): `consume` to handle, `append` to connect over `tcp-auth`. Topic grants are prefix grants, so a grant on `svc/` covers every service of the fs.
 * **The service key.** `K_svc = KDF("zen/v1/svc-aead", D_svc, "")`, where `D_svc` is the topic data key of `id` at the epoch (formats.md §3.3). It seals the state (kind 9) and the output-key escrows (kind 10). Giving a worker the topic keys of `svc/<name>` delegates exactly that service, as with events.

@@ -11,7 +11,7 @@
 //!  20    …   type params:
 //!              passphrase: u32 m_cost_kib || u32 t_cost || u32 p_cost || salt[32]
 //!              recovery:   (none)
-//!              device:     recipient_fp[32] || xwing_ciphertext[1120] || hqc_ct_fp[32]
+//!              device:     recipient_fp[32] || xwing_ciphertext[1120] || frodo_ct_fp[32]
 //!              prf:        credential_id[32] || prf_salt[32]
 //!              opaque:     credential_id[32]
 //!   …   24   nonce
@@ -20,12 +20,12 @@
 //!
 //! AAD = `"zen/v1/aad/keyslot" || 0x00 || everything before the nonce`.
 //! KEK = `KDF("zen/v1/keyslot-kek", secret, slot_id)` where `secret` is the
-//! Argon2id output, the recovery key, the combined X-Wing + HQC secret
+//! Argon2id output, the recovery key, the combined X-Wing + FrodoKEM secret
 //! (formats.md §7.6), the WebAuthn PRF output, or
 //! `BLAKE3.derive_key("zen/v1/opaque-keyslot", export_key)` of an OPAQUE
 //! export key.
 //!
-//! A device slot's HQC ciphertext is its **extra**, stored beside the
+//! A device slot's FrodoKEM ciphertext is its **extra**, stored beside the
 //! header (formats.md §12.2). In memory a device slot may carry it appended:
 //! a **full** device slot is `slot || extra`. Only a full one opens, and the
 //! header encodes the slot alone ([`compact`]).
@@ -212,30 +212,30 @@ pub fn create_recovery(fs: &FsKeys, rng: &mut dyn Rng) -> Result<(Vec<u8>, Recov
 
 /// Length of a device keyslot as the header holds it.
 pub const DEVICE_SLOT_LEN: usize = 20 + 32 + kem::XWING_CT_LEN + 32 + 24 + BUNDLE_LEN + 16;
-/// Length of a device keyslot's extra: its HQC ciphertext.
-pub const DEVICE_EXTRA_LEN: usize = kem::HQC_CT_LEN;
+/// Length of a device keyslot's extra: its FrodoKEM ciphertext.
+pub const DEVICE_EXTRA_LEN: usize = kem::FRODO_CT_LEN;
 
 /// Create a keyslot for a device, by encapsulation to both of its KEM keys
 /// (formats.md §7.6). The device's key must already be verified (certificate
-/// and fingerprint, G1), and `hqc` must be the key its `hqc_fp` names.
+/// and fingerprint, G1), and `frodo` must be the key its `frodo_fp` names.
 /// Returns the full slot: the slot with its extra appended.
 pub fn create_device(
     fs: &FsKeys,
     recipient: &DevicePublic,
-    hqc: &kem::HqcPublic,
+    frodo: &kem::FrodoPublic,
     rng: &mut dyn Rng,
 ) -> Result<Vec<u8>> {
-    if hqc.fingerprint() != recipient.hqc_fp() {
+    if frodo.fingerprint() != recipient.frodo_fp() {
         return Err(Error::Param);
     }
     let slot_id: [u8; 16] = rng::array(rng)?;
-    let e = kem::encaps(recipient.kem(), hqc, rng)?;
+    let e = kem::encaps(recipient.kem(), frodo, rng)?;
     let mut slot = slot_prefix(TYPE_DEVICE, &slot_id);
     slot.extend_from_slice(&recipient.fingerprint());
     slot.extend_from_slice(&e.ct_x);
-    slot.extend_from_slice(&fingerprint(&e.ct_h));
+    slot.extend_from_slice(&fingerprint(&e.ct_f));
     let mut slot = wrap(slot, &e.secret, &slot_id, fs, rng)?;
-    slot.extend_from_slice(&e.ct_h);
+    slot.extend_from_slice(&e.ct_f);
     Ok(slot)
 }
 
@@ -253,7 +253,7 @@ fn device_parts(slot: &[u8]) -> Result<(&[u8], Option<&[u8]>)> {
     }
 }
 
-/// `hqc_ct_fp` of a device keyslot, full or not: the name of its extra.
+/// `frodo_ct_fp` of a device keyslot, full or not: the name of its extra.
 pub fn device_extra_fp(slot: &[u8]) -> Result<[u8; 32]> {
     let (s, _) = device_parts(slot)?;
     Reader::new(&s[20 + 32 + kem::XWING_CT_LEN..]).array()
@@ -378,7 +378,7 @@ pub fn opaque_export_credential(slot: &[u8]) -> Result<[u8; 32]> {
 pub const SLOT_PASSPHRASE: u8 = TYPE_PASSPHRASE;
 /// Slot type: recovery key.
 pub const SLOT_RECOVERY: u8 = TYPE_RECOVERY;
-/// Slot type: device (X-Wing + HQC).
+/// Slot type: device (X-Wing + FrodoKEM).
 pub const SLOT_DEVICE: u8 = TYPE_DEVICE;
 /// Slot type: WebAuthn PRF.
 pub const SLOT_WEBAUTHN_PRF: u8 = TYPE_WEBAUTHN_PRF;
@@ -451,11 +451,11 @@ pub fn open(slot: &[u8], unlock: Unlock<'_>) -> Result<FsKeys> {
             let ct_x = r.take(kem::XWING_CT_LEN)?;
             let extra_fp: [u8; 32] = r.array()?;
             // Without its own extra, the slot can't open (formats.md §12.2).
-            let ct_h = extra.ok_or(Error::Param)?;
-            if fingerprint(ct_h) != extra_fp {
+            let ct_f = extra.ok_or(Error::Param)?;
+            if fingerprint(ct_f) != extra_fp {
                 return Err(Error::Param);
             }
-            kem::decaps(dev.kem(), dev.hqc(), ct_x, ct_h)?
+            kem::decaps(dev.kem(), dev.frodo(), ct_x, ct_f)?
         }
         (TYPE_WEBAUTHN_PRF, Unlock::WebAuthnPrf(out)) => {
             let _credential_id: [u8; 32] = r.array()?;

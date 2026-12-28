@@ -1,4 +1,4 @@
-// HQC beside X-Wing for device keyslots (formats.md §6, §7.6, §12.2;
+// FrodoKEM beside X-Wing for device keyslots (formats.md §6, §7.6, §12.2;
 // api.md §3.2, §15.2): a device publishes its key, slots wrap to it, and a
 // slot opens only with its extra, which the server keeps beside the header.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,7 +23,7 @@ beforeAll(async () => {
   w = await world();
   ufs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
   await ufs.kv.set(['probe'], bytes.utf8('hello'));
   const b = bob();
   await w.session.acl.update(w.admin.identity, (doc) => {
@@ -47,17 +47,17 @@ function extrasServed(s: Session, f: (extras: Uint8Array[]) => Uint8Array[]): ()
   return () => (s.call = orig);
 }
 
-describe('device keyslots with HQC', () => {
+describe('device keyslots with FrodoKEM', () => {
   it('a device publishes its key at its first sign-in, and then gets a slot', async () => {
     const b = bob();
     // Never signed in: nothing to wrap to.
     await expect(ufs.addDevice(b.device.devicePublic)).rejects.toMatchObject({ code: 'no_kem' });
     const sb = await w.client.signInDevice(b);
     const [kem] = await w.session.deviceKems([b.device.devicePublic]);
-    expect(bytes.equal(kem!, b.device.hqcPublic)).toBe(true);
-    expect(kem!.length).toBe(2241);
+    expect(bytes.equal(kem!, b.device.frodoPublic)).toBe(true);
+    expect(kem!.length).toBe(15632);
     // Another device's key is refused: the device public names its own.
-    await expect(ufs.addDevice(b.device.devicePublic, w.admin.device.hqcPublic)).rejects.toThrow(
+    await expect(ufs.addDevice(b.device.devicePublic, w.admin.device.frodoPublic)).rejects.toThrow(
       'param',
     );
     await ufs.addDevice(b.device.devicePublic);
@@ -78,7 +78,7 @@ describe('device keyslots with HQC', () => {
   it('an enrolled device publishes its key at enrollment', async () => {
     const { device, fp } = await w.session.enrollDevice(w.admin.identity);
     const [kem] = await w.session.deviceKems([device.device.devicePublic]);
-    expect(bytes.equal(kem!, device.device.hqcPublic)).toBe(true);
+    expect(bytes.equal(kem!, device.device.frodoPublic)).toBe(true);
     await ufs.addDevice(device.device.devicePublic);
     // It isn't in the ACL, so it can't sign in; the admin's session opens
     // the slot with the device's secret.

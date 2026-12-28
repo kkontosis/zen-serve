@@ -85,7 +85,7 @@ describe.skipIf(!process.env.ZEN_BENCH)('a large file through the replica', () =
       const admin = await w.session
         .fs(1)
         .init((k) => [
-          zw.createDeviceSlot(k, w!.admin.device.devicePublic, w!.admin.device.hqcPublic),
+          zw.createDeviceSlot(k, w!.admin.device.devicePublic, w!.admin.device.frodoPublic),
         ]);
       const id = Tree.newId();
       await admin.tree(id).mkdir(ROOT, '.keep');

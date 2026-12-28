@@ -91,7 +91,7 @@ export class GitWorld {
     const ufs = await w.admin.fs(1).unlock({ passphrase: w.passphrase });
     for (const [i] of o.users.entries()) {
       const d = testUser(i + 2).device;
-      await ufs.addDevice(d.devicePublic, d.hqcPublic);
+      await ufs.addDevice(d.devicePublic, d.frodoPublic);
     }
     await setupGrants(
       w.admin,

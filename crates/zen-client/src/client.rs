@@ -62,7 +62,7 @@ impl Client {
         let publish = s.device_kem == Some(false);
         let session = Session::new(self.clone(), s.token, s.device_fp, Some(key.clone())).await?;
         if publish {
-            // The server lacks the device's HQC key: publish it, so
+            // The server lacks the device's FrodoKEM key: publish it, so
             // admins can make keyslots for the device (api.md §3.2, §15.2).
             session.publish_device_kem(&key.device).await?;
         }

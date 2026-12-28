@@ -87,10 +87,10 @@ Device sign-in (method 1, auth.md §6).
 Session = { token: bytes(32), expires_unix: u64, user_fp: bytes(32),
             device_fp: bytes(32),   // the device, or for other methods the credential id (auth.md §3)
             method?: text,          // the sign-in method (auth.md §1)
-            device_kem?: bool }     // method 1: whether the server holds the device's HQC key (§15.2)
+            device_kem?: bool }     // method 1: whether the server holds the device's FrodoKEM key (§15.2)
 ```
 
-A client signing in with a device key publishes the device's HQC public key (`/v1/devices/kem/put`, §15.2) when `device_kem` is false, so admins can wrap keyslots to it.
+A client signing in with a device key publishes the device's FrodoKEM public key (`/v1/devices/kem/put`, §15.2) when `device_kem` is false, so admins can wrap keyslots to it.
 
 403 `method_disabled` if device keys are off. Otherwise the server checks all of these, or returns 401:
 * the challenge is live
@@ -356,7 +356,7 @@ put: {fs, header: bytes, expect: bytes(10)?, extras?: [bytes]} → {version: byt
 
 * `get` needs fs `read`, or admin. With `device`, `extras` holds the extras (formats.md §12.2) of the header's device slots whose `recipient_fp` is `device`, read with the header, in slot order.
 * `put` needs admin. `expect` absent means "must not exist yet". A mismatch returns 409 `version_mismatch`.
-* **Extras on `put`** (formats.md §12.2): the server lists the `hqc_ct_fp` of the new header's device slots. Each extra in `extras` must be named by one (400 otherwise), and every named one must be in `extras` or already stored (400 otherwise). In the header's transaction, it stores the extras sent and deletes the stored ones no slot names. The server learns the stored extras from the stored header's slots, so it reads none of them. A header that doesn't decode as formats.md §12 or §12.1 names no extras (clients refuse such a header anyway). Each extra is 4,433 B (400 otherwise). The request body may hold 256 extras: its limit is 2 MiB.
+* **Extras on `put`** (formats.md §12.2): the server lists the `frodo_ct_fp` of the new header's device slots. Each extra in `extras` must be named by one (400 otherwise), and every named one must be in `extras` or already stored (400 otherwise). In the header's transaction, it stores the extras sent and deletes the stored ones no slot names. The server learns the stored extras from the stored header's slots, so it reads none of them. A header that doesn't decode as formats.md §12 or §12.1 names no extras (clients refuse such a header anyway). The request body may hold 256 extras: its limit is 8 MiB.
 * The header (keyslots and epoch chain, formats.md §12) is opaque to the server, except in its signed form (formats.md §12.1, feature `"signed_header"`): a `header` starting with `0x80` is checked by the acceptance rules of formats.md §12.1 against the stored header and the current ACL. A malformed one, a wrong `version` or `prev`, a signer who isn't an admin, a signature that doesn't verify, or an unsigned header replacing a signed one returns 400 `bad_request`, and nothing is stored.
 
 ## 5. KV
@@ -920,9 +920,9 @@ POST /v1/devices/kem/put {device: bytes(32), kem: bytes}   → {}
 POST /v1/devices/kem/get {devices: [bytes(32)]}            → {kems: [{device, kem}]}
 ```
 
-* **A device's HQC public key** (2,241 B, formats.md §7.2) is kept out of its certificate, which names it by `hqc_fp`. Both requests need a session.
-* **`kem/put`** stores `kem` for `device` when `FP(kem)` is the `hqc_fp` of the device's certificate: one in the current ACL's `members`, or one in the registry. An unknown device returns 404 `not_found`, and a key that doesn't match its certificate 400. The key is self-authenticating, so any session may put it, and a put of the stored key again is a no-op.
-* **`kem/get`** returns the stored keys of the devices asked for, in request order, leaving out those without one. At most 64 devices per request (400 otherwise). Callers check each key against the `hqc_fp` of a certificate they have verified, so the server can't substitute one.
+* **A device's FrodoKEM public key** (15,632 B, formats.md §7.2) is too large for its certificate, which names it by `frodo_fp`. Both requests need a session.
+* **`kem/put`** stores `kem` for `device` when `FP(kem)` is the `frodo_fp` of the device's certificate: one in the current ACL's `members`, or one in the registry. An unknown device returns 404 `not_found`, and a key that doesn't match its certificate 400. The key is self-authenticating, so any session may put it, and a put of the stored key again is a no-op.
+* **`kem/get`** returns the stored keys of the devices asked for, in request order, leaving out those without one. At most 64 devices per request (400 otherwise). Callers check each key against the `frodo_fp` of a certificate they have verified, so the server can't substitute one.
 
 ## 16. Fenced leases
 

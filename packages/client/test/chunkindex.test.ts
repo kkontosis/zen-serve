@@ -64,7 +64,7 @@ describe('the compact chunk index', () => {
       ufs = await w.session
         .fs(1)
         .init((k) => [
-          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic),
+          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
         ]);
     });
     afterAll(() => w?.server.stop());

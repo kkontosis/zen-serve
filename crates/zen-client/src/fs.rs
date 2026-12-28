@@ -184,7 +184,7 @@ impl Fs {
     }
 
     /// [`Fs::init`] with a device keyslot for each of `devices`. Each must
-    /// have published its HQC key (it does at its first sign-in).
+    /// have published its FrodoKEM key (it does at its first sign-in).
     pub async fn init_for(&self, devices: &[DevicePublic], signed: bool) -> Result<UnlockedFs> {
         let kems = self.session.device_kems(devices).await?;
         self.init(
