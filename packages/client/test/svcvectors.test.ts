@@ -88,9 +88,9 @@ describe('svc.json', () => {
     expect(hex(zw.inboxPublic(seed))).toBe(i.public);
     const inbox = zw.InboxSecret.fromSeed(seed);
     expect(hex(inbox.public)).toBe(i.public);
-    // X-Wing's public key and ciphertext, then FrodoKEM's (formats.md §13.3).
-    expect(inbox.public.length).toBe(1216 + 15632);
-    expect(fromHex(i.ct).length).toBe(1120 + 15792);
+    // X-Wing's public key and ciphertext, then HQC's (formats.md §13.3).
+    expect(inbox.public.length).toBe(1216 + 2241);
+    expect(fromHex(i.ct).length).toBe(1120 + 4433);
     const key = inbox.decaps(fromHex(i.ct), k.fsId, k.id, conn);
     let next = 0n;
     for (const c of i.chunks) {
@@ -108,7 +108,7 @@ describe('svc.json', () => {
     const other = inbox.decaps(fromHex(i.ct), k.fsId, k.id, new Uint8Array(16));
     expect(() => other.openChunk(0n, fromHex(i.chunks[0].sealed))).toThrow('decrypt');
     expect(() => inbox.decaps(fromHex(i.ct).subarray(1), k.fsId, k.id, conn)).toThrow('format');
-    // A flipped bit in FrodoKEM's ciphertext gives another key.
+    // A flipped bit in HQC's ciphertext gives another key.
     const ctf = fromHex(i.ct);
     ctf[ctf.length - 1] = ctf[ctf.length - 1]! ^ 1;
     const flipped = inbox.decaps(ctf, k.fsId, k.id, conn);

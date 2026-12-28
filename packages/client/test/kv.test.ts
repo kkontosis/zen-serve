@@ -22,7 +22,7 @@ beforeAll(async () => {
   w = await world({ limits: { max_range_items: 5 } });
   fs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
 });
 afterAll(() => w?.server.stop());
 
@@ -51,9 +51,7 @@ describe('kv', () => {
   it('a value from one fs does not open under another key', async () => {
     const other = await w.session
       .fs(2)
-      .init((k) => [
-        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
-      ]);
+      .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
     await fs.kv.set(['secret'], u('fs1'));
     const raw = await fs.session.call('/v1/kv/get', zw.encodeKvGet, zw.decodeKvItems, {
       fs: 1,
@@ -147,7 +145,7 @@ describe('transactions', () => {
       doc.members.push(member(carol.identity, [carol.cert]));
       doc.grants.push({ fs: 1, rights: ['read'], subject: carol.fp });
     });
-    // Her first sign-in publishes her FrodoKEM key; addDevice fetches it.
+    // Her first sign-in publishes her HQC key; addDevice fetches it.
     const sc = await w.client.signInDevice(carol);
     await fs.addDevice(carol.device.devicePublic);
     const cfs = await sc.fs(1).unlock({ device: carol.device });

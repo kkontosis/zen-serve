@@ -79,7 +79,7 @@ describe('the memory bound', () => {
       await w.session
         .fs(1)
         .init((k) => [
-          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic),
         ])
     ).close();
     dir = await mkdtemp(join(tmpdir(), 'zen-handles-'));
@@ -177,14 +177,10 @@ describe('small values', () => {
     w = await world({ limits: { max_value_bytes: 8192, max_commit_bytes: 200_000 } });
     fs1 = await w.session
       .fs(1)
-      .init((k) => [
-        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
-      ]);
+      .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
     fs2 = await w.session
       .fs(2)
-      .init((k) => [
-        zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
-      ]);
+      .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
     await fs2.setPolicy({ chunking: 'fixed' });
   });
   afterAll(() => w?.server.stop());
@@ -500,7 +496,7 @@ describe('a crash mid-write', () => {
       await w.session
         .fs(1)
         .init((k) => [
-          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+          zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic),
         ])
     ).close();
   });

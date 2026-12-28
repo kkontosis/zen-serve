@@ -89,27 +89,27 @@ impl Session {
         self.0.key.as_ref()
     }
 
-    /// Publish a device's FrodoKEM public key (`/v1/devices/kem/put`).
+    /// Publish a device's HQC public key (`/v1/devices/kem/put`).
     pub async fn publish_device_kem(&self, device: &zen_core::sig::DeviceSecret) -> Result<()> {
         let _: zen_proto::Empty = self
             .call(
                 "/v1/devices/kem/put",
                 &zen_proto::DeviceKem {
                     device: device.public().fingerprint().to_vec(),
-                    kem: device.frodo_public().to_vec(),
+                    kem: device.hqc_public().to_vec(),
                 },
             )
             .await?;
         Ok(())
     }
 
-    /// The FrodoKEM public keys of `devices`, in order, each checked against
-    /// its device's `frodo_fp`. A device that hasn't published one is
+    /// The HQC public keys of `devices`, in order, each checked against
+    /// its device's `hqc_fp`. A device that hasn't published one is
     /// `no_kem`: it publishes it at its first sign-in.
     pub async fn device_kems(
         &self,
         devices: &[zen_core::sig::DevicePublic],
-    ) -> Result<Vec<zen_core::kem::FrodoPublic>> {
+    ) -> Result<Vec<zen_core::kem::HqcPublic>> {
         let mut out = Vec::with_capacity(devices.len());
         for chunk in devices.chunks(64) {
             let got: zen_proto::DeviceKems = self
@@ -132,12 +132,12 @@ impl Session {
                     .ok_or_else(|| {
                         crate::error::Error::local(
                             "no_kem",
-                            "the device hasn't published its FrodoKEM key (it does when it signs in)",
+                            "the device hasn't published its HQC key (it does when it signs in)",
                         )
                     })?;
-                out.push(zen_core::kem::FrodoPublic::decode_checked(
+                out.push(zen_core::kem::HqcPublic::decode_checked(
                     &kem.kem,
-                    &d.frodo_fp(),
+                    &d.hqc_fp(),
                 )?);
             }
         }

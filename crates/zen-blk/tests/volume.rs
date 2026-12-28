@@ -63,7 +63,7 @@ async fn world_with(
     let admin = key(1);
     srv.claim(&admin, keys).await;
     let a = srv.session(&admin).await;
-    // Each device publishes its FrodoKEM key at its first sign-in.
+    // Each device publishes its HQC key at its first sign-in.
     for k in keys {
         srv.session(k).await;
     }

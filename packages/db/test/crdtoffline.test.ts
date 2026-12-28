@@ -27,7 +27,7 @@ beforeAll(async () => {
   w = await world({ limits: { claim_ttl_ms: 1000, crdt_horizon_secs: 1 } });
   fs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
   fs2 = await installation();
   fs3 = await installation();
 });

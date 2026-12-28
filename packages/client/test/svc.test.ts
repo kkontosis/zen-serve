@@ -26,7 +26,7 @@ beforeAll(async () => {
   w = await world();
   ufs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
   svc = ufs.service('svc', 'echo');
   // The service id is known only now: restart with the service configured.
   port = await freePort();

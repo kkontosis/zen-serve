@@ -170,7 +170,7 @@ async fn headers_keyslots_and_epochs() {
     let compact = zen_core::header::FsHeader::decode(&u.stored().bytes).unwrap();
     assert!(compact.extras().is_empty());
     assert_eq!(ub.stored().header.extras().len(), 1);
-    // A device that never signed in has no FrodoKEM key to wrap to.
+    // A device that never signed in has no HQC key to wrap to.
     let dave = key(4);
     let e = u.add_device_slot(&dave.public()).await.err().unwrap();
     assert!(e.is("no_kem"), "{e}");

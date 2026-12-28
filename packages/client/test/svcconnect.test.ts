@@ -26,7 +26,7 @@ beforeAll(async () => {
   w = await world();
   ufs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
   svc = ufs.service('svc', 'echo');
   const plain = ufs.service('svc', 'plain');
   w.server = await w.server.restart({

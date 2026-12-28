@@ -22,7 +22,7 @@ beforeAll(async () => {
   w = await world({ limits: { claim_ttl_ms: 1000 } });
   fs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
   const s = await w.client.signInDevice(w.admin);
   fs2 = await s.fs(1).unlock({ device: w.admin.device });
 });

@@ -17,7 +17,7 @@ beforeAll(async () => {
   w = await world();
   ufs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
   await ufs.kv.set(['probe'], bytes.utf8('hello'));
 });
 afterAll(() => w?.server.stop());

@@ -228,7 +228,7 @@ export async function startSwWorld(o: SwWorldOptions = {}): Promise<SwWorld> {
   const session = await client.signInDevice(admin);
   const ufs = await session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, admin.device.devicePublic, admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, admin.device.devicePublic, admin.device.hqcPublic)]);
   const files = siteFiles(app);
   const { id: tree, nodes } = await writeSite(ufs, files, o.extra ?? new Map());
   ufs.close();

@@ -455,7 +455,7 @@ describe.skipIf(!canMount)('the zen-mount CLI with a vault and a cache', () => {
     const u = await wv.session
       .fs(1)
       .init((k) => [
-        zw.createDeviceSlot(k, wv.admin.device.devicePublic, wv.admin.device.frodoPublic),
+        zw.createDeviceSlot(k, wv.admin.device.devicePublic, wv.admin.device.hqcPublic),
       ]);
     const t = u.tree(id);
     const docs = await t.mkdir(ROOT, 'docs');
@@ -686,7 +686,7 @@ describe.skipIf(!canMount)('the zen-mount CLI with --integrity', () => {
     const u = await wc.session
       .fs(1)
       .init((k) => [
-        zw.createDeviceSlot(k, wc.admin.device.devicePublic, wc.admin.device.frodoPublic),
+        zw.createDeviceSlot(k, wc.admin.device.devicePublic, wc.admin.device.hqcPublic),
       ]);
     await u.tree(id).mkdir(ROOT, 'docs');
     u.close();

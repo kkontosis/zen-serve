@@ -184,15 +184,15 @@ export class Session {
   }
 
   /**
-   * Publish a device's FrodoKEM public key (api.md §15.2), checked by the
+   * Publish a device's HQC public key (api.md §15.2), checked by the
    * server against its certificate. A device does it at its first sign-in.
    */
   async publishDeviceKem(device: DeviceSecret): Promise<void> {
-    await this.putDeviceKem(device.fingerprint, device.frodoPublic);
+    await this.putDeviceKem(device.fingerprint, device.hqcPublic);
   }
 
   /**
-   * Publish the FrodoKEM key another device sent (`kem`, for the device
+   * Publish the HQC key another device sent (`kem`, for the device
    * `fp`, in the ACL or registered): what an approving device does for a
    * device that hasn't signed in yet. The server refuses a key its
    * certificate doesn't name.
@@ -205,7 +205,7 @@ export class Session {
   }
 
   /**
-   * The FrodoKEM public keys of devices (their encoded public keys), in
+   * The HQC public keys of devices (their encoded public keys), in
    * order, for their keyslots: `createDeviceSlot` checks each against its
    * device's key. `no_kem` for a device that hasn't published one yet.
    */
@@ -222,7 +222,7 @@ export class Session {
           throw new ZenError(
             0,
             'no_kem',
-            "the device hasn't published its FrodoKEM key (it does when it signs in)",
+            "the device hasn't published its HQC key (it does when it signs in)",
           );
         }
         out.push(k.kem);

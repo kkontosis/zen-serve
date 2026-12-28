@@ -82,7 +82,7 @@ export class Client {
       },
     );
     const session = this.session(s);
-    // The server lacks the device's FrodoKEM key: publish it, so admins can
+    // The server lacks the device's HQC key: publish it, so admins can
     // make keyslots for the device (api.md §3.2, §15.2).
     if (s.device_kem === false) await session.publishDeviceKem(c.device);
     return session;

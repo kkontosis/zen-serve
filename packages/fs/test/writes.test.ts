@@ -26,7 +26,7 @@ beforeAll(async () => {
   w = await world({ limits: { max_value_bytes: 2048 } });
   admin = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
 });
 afterAll(() => w?.server.stop());
 
@@ -494,7 +494,7 @@ describe('a queued edit past the horizon', () => {
     fs2 = await w2.session
       .fs(1)
       .init((k) => [
-        zw.createDeviceSlot(k, w2.admin.device.devicePublic, w2.admin.device.frodoPublic),
+        zw.createDeviceSlot(k, w2.admin.device.devicePublic, w2.admin.device.hqcPublic),
       ]);
   });
   afterAll(() => w2?.server.stop());

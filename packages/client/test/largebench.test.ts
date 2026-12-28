@@ -73,7 +73,7 @@ async function openWorld(): Promise<{ w: World; ufs: UnlockedFs }> {
   });
   const ufs = await w.session
     .fs(1)
-    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic)]);
+    .init((k) => [zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)]);
   return { w, ufs };
 }
 

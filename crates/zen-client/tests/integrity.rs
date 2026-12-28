@@ -66,7 +66,7 @@ async fn world_with(
     let admin = key(1);
     srv.claim(&admin, keys).await;
     let a = srv.session(&admin).await;
-    // Each device publishes its FrodoKEM key at its first sign-in.
+    // Each device publishes its HQC key at its first sign-in.
     for k in keys {
         srv.session(k).await;
     }
@@ -361,7 +361,7 @@ async fn a_rolled_back_header_is_detected() {
     let srv = Server::start().await;
     srv.claim(&kadmin, &[&kb, &kc]).await;
     let s = srv.session(&kadmin).await;
-    // Each publishes its FrodoKEM key at its first sign-in.
+    // Each publishes its HQC key at its first sign-in.
     srv.session(&kb).await;
     srv.session(&kc).await;
     let fs = s.fs(1);

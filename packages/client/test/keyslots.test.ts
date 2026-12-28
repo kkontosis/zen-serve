@@ -13,10 +13,7 @@ beforeAll(async () => {
   ufs = await w.session.fs(1).init((k) => {
     const r = zw.createRecoverySlot(k);
     recovery = r.recoveryKey;
-    return [
-      r.slot,
-      zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
-    ];
+    return [r.slot, zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic)];
   });
 });
 afterAll(() => w?.server.stop());
@@ -82,11 +79,11 @@ describe('keyslots', () => {
       doc.members.push(member(bob.identity, [bob.cert]));
       doc.grants.push(...fullGrants(1, bob.fp));
     });
-    await ufs.addDevice(bob.device.devicePublic, bob.device.frodoPublic);
+    await ufs.addDevice(bob.device.devicePublic, bob.device.hqcPublic);
     // Revoke bob: rotate, keeping only the admin's device.
     const before = ufs.keys.epoch;
     const next = await ufs.rotate((k) => [
-      zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.frodoPublic),
+      zw.createDeviceSlot(k, w.admin.device.devicePublic, w.admin.device.hqcPublic),
     ]);
     expect(next.keys.epoch).toBe(before + 1);
     await next.kv.set(['after'], bytes.utf8('new epoch'));

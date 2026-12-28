@@ -201,7 +201,7 @@ export class ServeHandle<S = RawStep> {
   private forgotten = 0;
   /** Ends the current lease's generation. */
   private lost: ((e: unknown) => void) | undefined;
-  /** The inbox's keys (X-Wing's and FrodoKEM's), made once from `opts.inbox`. */
+  /** The inbox's keys (X-Wing's and HQC's), made once from `opts.inbox`. */
   private inboxSecret: zw.InboxSecret | undefined;
 
   /** @internal */
@@ -579,7 +579,7 @@ export class ServeHandle<S = RawStep> {
           'the service seals its input: serve() needs its inbox seed (`inbox`)',
         );
       }
-      // FrodoKEM's key generation takes milliseconds: once per handler.
+      // The inbox's keys are made once per handler.
       this.inboxSecret ??= zw.InboxSecret.fromSeed(this.opts.inbox);
       conn.inbox = this.inboxSecret.decaps(c.inbox_ct, this.db.fs.id, this.svc.id, conn.conn);
     }
