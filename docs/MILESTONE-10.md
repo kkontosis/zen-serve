@@ -484,6 +484,37 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
       * MAYO and SQIsign aren't standardized.
       * A third signature hedge adds nothing over SLH-DSA, which assumes only hashes.
     * **The user agreed to the smaller SLH-DSA.** 10.8 now plans SP 800-230's sets, with FIPS 205's SHAKE-128s as the fallback. This line goes in with the next commit, which then opens the PR.
+  * Committed ec7baea and pushed. **PR #91** is open and subscribed. CI on ec7baea was running when the user asked to compact.
+  * **After compacting, on the user's "go":**
+    1. Check CI on PR #91's head, and root-cause any red.
+    2. Copy this file to `docs/MILESTONE-10.md`.
+    3. Start step 10.7 with its spike (item 1 of "Step 10.7 in detail"), logged here, then its `spec:` commit, as that section says.
+    4. If PR #91 has merged by then, restart from main by fast-forward first, and open a new PR for 10.7.
+  * **CI green on both runs of ec7baea** (push 51691634053, pull_request 51691660303): 10 jobs passed, 6 skipped. PR #91 is mergeable (clean). Plan mode came on as CI finished, so this line reaches `docs/MILESTONE-10.md` with the next commit. Item 1 above is done.
+* **Step 10.7** (FrodoKEM for keys at rest):
+  * **Go** (the user, after compacting, 2026-12-28). PR #91 is still open, clean and green at ec7baea, so 10.7 starts on its branch.
+  * **The spike** (the scratchpad's `frodo-spike/`, `kems/` and `fdb-limit/`):
+    * **KATs:** RustCrypto/KEMs at tag `frodo-kem/v0.2.0`. The packaged crate doesn't ship its tests, so they ran from the clone: `cargo test --release --test frodo --no-default-features --features frodo976shake,frodo976aes,efrodo976shake`. **All 100 official vectors pass for each of the three sets.** The vectors are the FrodoKEM team's (PQCrypto-LWEKE 7a4e721); each checks keygen, encaps and decaps, and `from_seed` on the first.
+    * **Sizes** (FrodoKEM-976-SHAKE):
+      * public key: 15,632 B
+      * ciphertext: 15,792 B, with the salt
+      * **shared secret: 24 B** (level 3), not 32
+      * seed (`s ‖ seedSE ‖ z`): 88 B; the expanded secret key is 31,296 B, and isn't stored
+    * **Native timings** (release, this 2.3 GHz Xeon, 50 rounds):
+      * SHAKE: keygen from seed 3.4 ms, encaps 5.4 ms, decaps 6.7 ms
+      * AES (log only): keygen 0.6, encaps 2.6, decaps 2.5 ms
+    * **wasm32:** it builds with `default-features = false, features = ["frodo976shake"]` and getrandom 0.4's `wasm_js`. In Node 22 through wasm-bindgen 0.2.129, three runs of 20: keygen 7.6 ms, encaps 9.1–10.5 ms, decaps 9.0–11.4 ms. The probe module alone is 57 KB (21 KB gzipped). zen-wasm's real growth is measured once it's integrated.
+    * **SHAKE, as planned:** AES is 2–5× faster natively with AES-NI, but wasm has no AES instructions. SHAKE keeps one constant-time code path everywhere.
+    * **The FDB value limit:** FDB 7.3.79 (`scripts/install-fdb.sh`) was installed and a single-process cluster started in the scratchpad. Through `zen_store::fdb::Fdb`, 100,000 B committed, and 100,001 B and 120,000 B were refused: `storage I/O: fdb 2103: Value length exceeds limit`. The backend's `set` passes values straight through, so an ACL or a header past 100,000 B fails at commit, as a storage error. That confirms the storage plan (keys and ciphertexts beside the ACL and header) and `TD-ACL-VALUE`.
+    * **What the sizes change in the plan:** nothing in the layout. The combiner takes `ss_f` as 24 B. The inbox public key is 1,216 + 15,632 = 16,848 B, and the inbox ciphertext is 1,120 + 15,792 = 16,912 B.
+  * **The `spec:` commit** covers formats.md (§6, §7.1, §7.2, §7.4, a new §7.6, a new §12.2 and §13.3), api.md (§3.2, §4.4 and §15.2), keyspace.md, svc.md §2, suites.md, labels.md (and `labels.rs`, so the registry test passes), and TECH_DEBT (`TD-ACL-VALUE`, `TD-HEADER-VALUE`, and TD-SVC-INBOX-ROTATION's wording). **Changes from the plan:**
+    1. **The server reconciles extras from the header itself.** It lists the `frodo_ct_fp` of the device slots of each header put, stores the extras sent, and deletes those no slot names. So there's no `drop` list, no client-side bookkeeping of stale extras, and no cap of its own: the header's 256 slots bound it.
+       * `header/get {fs, device}` returns the device's extras with the header, in one read, so there's no `header/extra` request.
+       * The server now decodes headers (a malformed one gets 400). The header/put body limit is 8 MiB, for 256 extras.
+    2. **Device KEM keys have requests of their own**, `devices/kem/put` and `devices/kem/get`, rather than a `kem` field in `devices/get`, whose items are registry entries; ACL devices have none. The device sign-in response gains `device_kem: bool`, so a device publishes its key the first time it signs in without one.
+    3. **The combiner's KDF key is `ss_x`** (the KDF takes 32 bytes), with `ss_f ‖ FP(ct_x) ‖ FP(ct_f) ‖ FP(ek_f)` as its info. The ciphertexts are hashed with `FP`, as `frodo_ct_fp` is.
+    4. **`XOF88(label, key)`** is defined: BLAKE3's extended output in `derive_key` mode. The inbox's Frodo seed comes from its 32-byte seed by the label `zen/v1/svc-inbox-frodo`, so handlers still keep one 32-byte seed.
+    5. **The ACL limit is about 13 devices** with certificates in the ACL (6,651 B each, with the identities), not 14.
 
 ## Steps (one PR each; each planned in detail before it starts)
 

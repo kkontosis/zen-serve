@@ -380,9 +380,9 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 ## TD-SVC-INBOX-ROTATION
 
 * **Status:** open
-* **Context:** A service's sealed inbox (svc.md §9) is one X-Wing key pair: the public key in the service's `inbox` setting, the seed with the handlers (the echo app keeps it in a sealed row). Each connection is encapsulated once, at accept, under the key configured then. Changing the key in the configuration affects new connections only; one opened before needs the old seed until it ends. `serve()` takes one seed, so during a change the handlers can't serve both.
+* **Context:** A service's sealed inbox (svc.md §9) is one key pair (X-Wing and FrodoKEM, formats.md §13.3): the public key in the service's `inbox` setting, the seed with the handlers (the echo app keeps it in a sealed row). Each connection is encapsulated once, at accept, under the key configured then. Changing the key in the configuration affects new connections only; one opened before needs the old seed until it ends. `serve()` takes one seed, so during a change the handlers can't serve both.
 * **Why deferred:** Connections are short next to a key's lifetime, and an admin can change the key at a quiet moment, or restart the handlers once the old connections are gone. Nothing in milestone 5.5 needs a change while connections are open.
-* **What it would take:** `serve({inbox})` taking several seeds, tried by the claim's ciphertext (X-Wing decapsulation doesn't fail on a wrong key, so a key id: the first bytes of a hash of the public key, stored with `inbox_ct` in `rc.inbox`, keyspace.md §3.9). Then a helper that adds a new seed to the app's row, and a test that changes the key with a connection open.
+* **What it would take:** `serve({inbox})` taking several seeds, tried by the claim's ciphertext (neither KEM's decapsulation fails on a wrong key, so a key id: the first bytes of a hash of the public key, stored with `inbox_ct` in `rc.inbox`, keyspace.md §3.9). Then a helper that adds a new seed to the app's row, and a test that changes the key with a connection open.
 
 ## TD-SVC-ACME
 
@@ -553,3 +553,17 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 * **Context:** Branch protection, force-push rules and protected tags are cooperative (git.md §10). The local server and the relayed service's handlers enforce a repo's rules for pushes through them, but a member with fs `write` can write any ref with a client of their own: refs are sealed rows, so the server can't read them to check a rule.
 * **Why deferred:** Enforcing them needs a party that can read refs and that every push must pass through. The server can't read them, and a handler as the only writer would take fs `write` away from members.
 * **What it would take:** Either a protected ref's row signed by a party the rules name (members' clients then refuse refs without a valid signature, which detects a rogue push rather than preventing it), or one fs per protection level, with only the handler holding `write` on the protected one.
+
+## TD-ACL-VALUE
+
+* **Status:** open
+* **Context:** A signed ACL version (formats.md §9) is stored as one value, `pack("acl", v)`, and FoundationDB refuses a value over 100,000 bytes (`fdb 2103: Value length exceeds limit`, checked against FDB 7.3.79 in milestone 10's step 10.7). A device certificate is 6,651 bytes and a public identity 1,986, so an ACL holds about 13 devices with their certificates in `members` before a put fails as a storage error, while the request limit is 1 MiB. The embedded store has no such limit. Devices registered by their users (api.md §15.2) are stored apart and don't count, and FrodoKEM's keys (formats.md §7.2) were kept out of the certificate for this reason.
+* **Why deferred:** Small teams list a few devices each in the ACL and register the rest. Fixing it changes how every version of the chain is stored.
+* **What it would take:** The ACL stored in parts (as zen-db's large rows, zendb.md §4.2: a digest in the version's key and the parts beside it), or certificates moved out of `members` into the registry, with the ACL naming each device by fingerprint only; and a server-side check that refuses an ACL past the store's limit with 413 rather than a storage error.
+
+## TD-HEADER-VALUE
+
+* **Status:** open
+* **Context:** An fs header (formats.md §12) is one value, `pack("hdr", fs)`, of at most 100,000 bytes on FoundationDB. A device slot is 1,316 bytes in it (its FrodoKEM ciphertext is stored beside it, formats.md §12.2), so a header holds about 70 device slots, fewer with a long epoch chain (each rotation adds a record of about 80 bytes). The format allows 256 slots.
+* **Why deferred:** An fs with tens of devices fits. Each epoch's chain record and each slot are small, and an admin can remove stale slots.
+* **What it would take:** The header stored in parts, as for TD-ACL-VALUE, or slots moved beside the header as extras are, with the header naming them by hash.

@@ -34,7 +34,8 @@ The layout zen-serve uses in its ordered key-value store. Both backends use exac
 | Key | Value |
 |---|---|
 | `pack("kv", fs) ‖ stored_key` | `versionstamp ‖ sealed value` (formats.md §4) |
-| `pack("hdr", fs)` | `versionstamp ‖ header blob` (volume header + keyslots, opaque to the server) |
+| `pack("hdr", fs)` | `versionstamp ‖ header blob` (volume header + keyslots; the server reads only its signed form and its device slots' `frodo_ct_fp`) |
+| `pack("hdrx", fs, fp)` | a device slot's extra, its FrodoKEM ciphertext (formats.md §12.2); `fp` = `FP(extra)`, a 32-byte element. Kept exactly while the header's slots name it |
 | `pack("q", fs, "bytes")` | `i64` little-endian, atomic add: bytes used by KV values and events |
 | `pack("q", fs, "keys")` | `i64` little-endian, atomic add: number of KV keys |
 
@@ -196,7 +197,7 @@ changed(12) ‖ u8 flags ‖ parent(16) ‖ u64 move_hlc ‖ move_dev(32)
 
 | Key | Value | Written by |
 |---|---|---|
-| `pack("rc", fs, svc, conn)` | connection record, CBOR: `{node: bytes(16), peer: {addr} \| {user, device}, accepted_ms, mode, window, out_window, resume, inbox?: {v: 1, ct: bytes}}` (svc.md §2, formats.md §13.3) | accept, once |
+| `pack("rc", fs, svc, conn)` | connection record, CBOR: `{node: bytes(16), peer: {addr} \| {user, device}, accepted_ms, mode, window, out_window, resume, inbox?: {v: 2, ct: bytes}}` (svc.md §2, formats.md §13.3: `ct` is X-Wing's ciphertext ‖ FrodoKEM's, 16,912 B) | accept, once |
 | `pack("rh", fs, svc, conn)` | `u64 in_head ‖ u8 flags` (1 EOF) | the node's reader |
 | `pack("rw", fs, svc, conn)` | `u64 written_to` | the node's writer |
 | `pack("ra", fs, svc, conn)` | `u64 in_acked ‖ u64 in_cleared ‖ u64 out_head ‖ u32 state_len ‖ u8 flags` (1 FIN, 2 close, 4 abort, 8 resumable, 16 unseal) | steps |
@@ -241,13 +242,14 @@ changed(12) ‖ u8 flags ‖ parent(16) ‖ u64 move_hlc ‖ move_dev(32)
 | `pack("dkd", fs)` | `versionstamp` of the last checkpoint put in the fs; watched to wake `cksub` streams |
 | `pack("dv", dev)` | `user_fp(32) ‖ cert`: a device registered by its user (api.md §15.2) |
 | `pack("dvu", user_fp, dev)` | empty: the devices a user has registered |
+| `pack("dkem", dev)` | a device's FrodoKEM public key (15,632 B, formats.md §7.2): stored when `FP` of it is the `frodo_fp` of the device's certificate (api.md §15.2) |
 | `pack("ls", fs, name)` | fenced lease: `holder(32) ‖ u64 token ‖ u64 expires_version` (api.md §16) |
 
 * **Checkpoints.** A put reads `dkh` normally, so two puts of one `seq` can't both commit. It writes `dk` and `dkh`, rings `dkd`, and deletes `pack("dk", fs, dev, seq − checkpoint_keep)`, so a device keeps its newest `checkpoint_keep`. The checkpoint's bytes and key count toward the fs quota (`pack("q", …)`, §3.1), like KV values.
 * **Devices.** `dv` is keyed by device, so a verifier finds a certificate by fingerprint. `dvu` lists a user's registered devices, for the per-user cap (api.md §15.2).
 * **Leases** follow the consume leases (§3.3, §3.5): never deleted, so tokens only grow. A release sets `expires_version` to 0.
-* `dk`, `dkh`, `dv`, `dvu` and `ls` are data (`export` copies them); `dkd` is a doorbell, never exported (like `meta`, §3.4).
-* The fs header key `pack("hdr", fs)` (§3.1) holds either form of the header (formats.md §12, §12.1).
+* `dk`, `dkh`, `dv`, `dvu`, `dkem` and `ls` are data (`export` copies them); `dkd` is a doorbell, never exported (like `meta`, §3.4).
+* The fs header key `pack("hdr", fs)` (§3.1) holds either form of the header (formats.md §12, §12.1), and `pack("hdrx", fs, …)` its slots' extras (formats.md §12.2), changed only in the header's transaction.
 
 ### 3.11 Static files (fs 0, api.md §10)
 
