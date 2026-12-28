@@ -764,14 +764,19 @@ async fn named_lease() {
     let l = lease(h, ta, 1, b"short", None, Some(100), false)
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(
-        lease(h, tb, 1, b"short", None, None, false)
-            .await
-            .unwrap()
-            .token,
-        l.token + 1
-    );
+    // Expiry is by the store's versions, whose clock can lag on an idle
+    // FoundationDB cluster (spec/OPS.md §3): poll with a deadline.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let taken = loop {
+        match lease(h, tb, 1, b"short", None, None, false).await {
+            Ok(t) => break t,
+            Err((412, b)) if b.code == "not_leader" && std::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
+            Err(e) => panic!("the expired lease wasn't taken: {e:?}"),
+        }
+    };
+    assert_eq!(taken.token, l.token + 1);
 
     // fs `write`, and the name's length.
     assert_eq!(

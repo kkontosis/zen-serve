@@ -556,6 +556,12 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     * `zen_wasm_bg.wasm` is 2.92 MB, 785 KB gzipped (2.86 MB and 763 KB at b5d4aef).
     * The release server is 10.43 MB (10.32 MB at b5d4aef).
   * **`docs:`:** STATS §1.3 (the value limits), §4, §4.1, §5.2 and a new §5.9; CLIENT.md (device slots and their extras, `addDevice(pub, kem?)`, `no_kem`, `no_extra`, the inbox's keys and `inbox_file`, enrollment); spec/OPS.md §10 (FrodoKEM pitfalls); this log.
+  * Pushed through d6bd7f7; PR #91's title and description now cover the step. **CI was red, mostly my doing:**
+    1. **`devices` and `rust`:** zen-ublk's and zen-blk's tests made slots for devices that had never signed in, so `init_for` failed with `no_kem`. I had run only zen-core's, zen-server's and zen-client's tests. Their four setups now sign each device in first, as zen-client's integrity tests do. Shown here: `fuse_file` failed with `no_kem` without the fix, and passed with it. The whole workspace's tests, zen-ublk's FUSE device tests (`fuse_file`, `image_import_serve_export`) and its clippy with `device-tests,ublk` now pass. The ublk tests need `ublk_drv`, which this machine lacks, so CI runs them.
+    2. **`client` on 8b48b0b:** the enrollment test above, already fixed in 761ce0b.
+    3. **`fdb` on 8b48b0b, one of its two runs:** `named_lease` (zen-server tests/integrity.rs), an older test this PR doesn't touch. Its expiry check slept a fixed 400 ms on a 100 ms lease, and the lease expires by the store's versions, which lag on an idle FDB cluster (OPS §3). It now polls with a 10 s deadline. On FDB 7.3.79 here, it passed 5 times, and the whole integrity file passed (17 tests, the new ones included).
+    4. **`client` on b5d4aef's push run** (the pull_request run passed): `packages/db/test/patterns.test.ts`'s "retry 'delay'" threw `decrypt` reading the class DLQ. That is TD-TEST-OPEN-FAILURES item 6, seen once in milestone 6. b5d4aef's only code was new label constants. Its diagnostic printed `kind 2, epoch 0, no key, 180 bytes`, the expected fields for a DLQ copy. Recorded as a recurrence in TECH_DEBT; not this PR's, and said so once on the PR.
+    * **Also run here, for the first time in this step:** CI's lint and typecheck step (biome and the eleven `tsc -p` projects), and `npx playwright test` (25 passed, 1 skipped). Playwright ran with this machine's Chromium (`executablePath`), through a temporary config deleted after.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
