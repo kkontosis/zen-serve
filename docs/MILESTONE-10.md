@@ -562,6 +562,28 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     3. **`fdb` on 8b48b0b, one of its two runs:** `named_lease` (zen-server tests/integrity.rs), an older test this PR doesn't touch. Its expiry check slept a fixed 400 ms on a 100 ms lease, and the lease expires by the store's versions, which lag on an idle FDB cluster (OPS §3). It now polls with a 10 s deadline. On FDB 7.3.79 here, it passed 5 times, and the whole integrity file passed (17 tests, the new ones included).
     4. **`client` on b5d4aef's push run** (the pull_request run passed): `packages/db/test/patterns.test.ts`'s "retry 'delay'" threw `decrypt` reading the class DLQ. That is TD-TEST-OPEN-FAILURES item 6, seen once in milestone 6. b5d4aef's only code was new label constants. Its diagnostic printed `kind 2, epoch 0, no key, 180 bytes`, the expected fields for a DLQ copy. Recorded as a recurrence in TECH_DEBT; not this PR's, and said so once on the PR.
     * **Also run here, for the first time in this step:** CI's lint and typecheck step (biome and the eleven `tsc -p` projects), and `npx playwright test` (25 passed, 1 skipped). Playwright ran with this machine's Chromium (`executablePath`), through a temporary config deleted after.
+  * Committed e7571e0 and pushed; one comment on PR #91 lists the failures and their fixes, and names the DLQ recurrence as not this PR's.
+    * **CI green on both runs of e7571e0,** every job (`client`, `devices`, `fdb`, `pure-rust`, `rust`; the benches and `openssh-pq` skipped). PR #91 is mergeable (clean).
+  * **One more race, seen on d6bd7f7's `fdb` run** (it passed on both runs of e7571e0): `sequential_gate_and_fencing` (`crates/zen-server/tests/api.rs:867`). Alice's ack was refused with `not_leader: lease token is not current`. This PR doesn't touch that test.
+    * **The cause:** Alice's lease is 300 ms (`ttl_ms: Some(300)`), and the test makes five calls on it before the ack: two `consume/next`, Bob's forged commit, and the ack itself. On a loaded runner with FoundationDB, those can take longer than 300 ms, so the lease expires before the ack. api.md §8.2 says expiry is never early, and nothing in `api.rs` advances the version clock, so the lease's length is the cause, not the clock.
+    * **The fix, test only:**
+      1. Alice takes the lease with the default TTL (10 s), not 300 ms, so the gate and fencing checks can't outlast it.
+      2. Just before the segment "The lease expires; Bob takes over", she renews with her token and `ttl_ms: Some(300)`. `consume::lease` keeps the token on a renew by the holder and sets `expires = now + ttl`, so the segment's polling loop and the fenced `late` commit (same token) work as now.
+    * **Shown before and after:**
+      * With a 400 ms sleep put before the ack temporarily, the old test fails with that same `not_leader`, and the fixed one passes. The sleep is then removed.
+      * Then the test 5× on FDB 7.3.79 (the scratchpad cluster, `fdbserver` started and stopped by PID), and the whole `api.rs` file once on FDB and once on the embedded backend.
+      * `cargo fmt --check`; clippy `-D warnings` on zen-server's tests.
+  * **On approval of this plan:**
+    1. Cancel the pending check-in (trig_017dJm4qRHDJZpfqcCqr3ise, 15:26 UTC). It names d6bd7f7, and my earlier delete was interrupted by a worker restart, not refused.
+    2. Make the `api.rs` fix and verify it as above.
+    3. Log it here, `cp` this file to `docs/MILESTONE-10.md`, and commit `test(server): sequential_gate_and_fencing holds a long lease until its expiry segment`.
+    4. Push, and add one line to PR #91's test plan.
+    5. Confirm CI green on both runs of the new head. Then arm one safety-net check-in about 50 minutes on, for the PR waiting on review.
+    6. **Step 10.7 is then done.** PR #91 waits on review and merge, and step 10.8 (SLH-DSA) is planned on the user's word.
+  * **Approved** (the user). The fix is in, as planned:
+    * Reproduced: with a 400 ms sleep before the ack, the old test failed with CI's `not_leader: lease token is not current`, and the fixed one passed. The sleep was then removed.
+    * On FDB 7.3.79: the test passed 5×, and the whole `api.rs` file (19 tests) passed. `api.rs` also passed on the embedded backend. fmt and clippy `-D warnings` on zen-server are clean.
+    * The 15:26 check-in's cancel was refused (by the session's permission check, not the user), so it stays. It only re-checks the PR.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
