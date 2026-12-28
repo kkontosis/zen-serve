@@ -412,6 +412,42 @@ FrodoKEM is most of each figure: X-Wing alone was 0.75 ms per keyslot in WASM (�
 * **Per header write that adds device slots,** the request carries 15.8 KB per new slot. A rotation of an fs with 50 devices sends about 0.8 MB (the request limit is 8 MiB).
 * **Per device unlock,** the device downloads its slots' extras (15.8 KB each) with the header.
 
+**What share of disk it adds.** No file, chunk, row, event or message grows: they are sealed with the fs's symmetric keys. The KEM's bytes are fixed per device (its key), per device × fs (a slot's extra) and per inbox connection, so they don't grow with data:
+
+| Stored | +FrodoKEM-976 | +HQC-128 (for comparison) |
+|---|---|---|
+| Any file, chunk, row, event or message | 0% | 0% |
+| An fs shared by 10 devices, holding 1 GB | +0.016% | +0.0045% |
+| The same fs holding 10 MB | +1.6% | +0.45% |
+| The same fs holding 1 MB | +16% | +4.5% |
+| An empty fs: only its slots (X-Wing alone: 1,284 B each) | +1,230% | +350% |
+| A device's record (its certificate, 6.6 KB) | +236% | +34% |
+| An inbox connection's record (about 1.2 KB) | about +1,300% | about +370% |
+
+#### 5.9.1 The candidates compared
+
+Before step 10.7 merged, nine candidates for the second KEM were measured, each in a scratch crate of its own (the KEM alone, outside zen-core): native in release with LTO, WASM through wasm-bindgen in Node 22, medians of three runs. The baseline columns are absolute; the others are added on top of X-Wing. KB is 1,000 bytes.
+
+| Overhead | X25519 | X-Wing (alone) | **+FrodoKEM-976** | +FrodoKEM-640 | +FrodoKEM-1344 | +HQC-128 | +HQC-192 | +HQC-256 | +McEliece-348864 |
+|---|---|---|---|---|---|---|---|---|---|
+| Problem it rests on | elliptic curve | module lattice + curve | plain lattice | plain lattice | plain lattice | codes (quasi-cyclic) | codes | codes | codes (Goppa) |
+| NIST level | not post-quantum | 3 | 3 | 1 | 5 | 1 | 3 | 5 | 1 |
+| Public key (each device once; each inbox) | 32 B | 1.2 KB | **+15.6 KB** | +9.6 KB | +21.5 KB | +2.2 KB | +4.5 KB | +7.2 KB | +261 KB |
+| Ciphertext (each unlock; each inbox connection) | 32 B | 1.1 KB | **+15.8 KB** | +9.8 KB | +21.7 KB | +4.4 KB | +9.0 KB | +14.4 KB | +0.1 KB |
+| Key rotation of 50 devices | — | 64 KB | **+0.79 MB** | +0.49 MB | +1.08 MB | +0.22 MB | +0.45 MB | +0.72 MB | +5 KB |
+| Fits one FoundationDB value (100,000 B) | yes | yes | yes | yes | yes | yes | yes | yes | no: the key is 261 KB |
+| Decryption key held in memory | 32 B | 1.7 KB | **+62.7 KB** | +39 KB | +86 KB | +4.6 KB | +9.1 KB | +14.6 KB | +6.5 KB |
+| Peak memory during one operation (the KEM's own, heap and stack) | 2.4 KB | 56 KB | **2.0 MB** | 0.9 MB | 3.8 MB | 56 KB | 111 KB | 176 KB | 1.0 MB at keygen |
+| WASM memory grown and kept until the page closes | — | — | **+1.9 MiB** | +1.6 MiB | +7.1 MiB | 0 | 0 | 0 | +1.0 MiB |
+| Native keygen / encaps / decaps (ms) | .01/.05/.03 | .02/.06/.07 | **+3.1/5.0/5.0** | +1.4/2.2/2.2 | +5.7/9.3/9.2 | +.14/.25/.42 | +.42/.75/1.2 | +.80/1.4/2.3 | +64/.02/5.7 |
+| WASM keygen / encaps / decaps (ms) | .05/.14/.09 | .16/.29/.29 | **+7.7/9.1/9.1** | +3.4/4.0/4.0 | +14/18/17 | +.53/.66/1.1 | +1.1/2.0/3.0 | +2.0/3.6/5.6 | +252/.17/5.5 |
+| WASM module, gzipped | — | 30 KB | **+8.5 KB** | +8.0 KB | +9.3 KB | +17.4 KB | +17.8 KB | +17.7 KB | +21.6 KB |
+| Native binary | — | base | **+36 KB** | +32 KB | +35 KB | +60 KB | +66 KB | +66 KB | +101 KB |
+
+* **HQC-128 cost least on every row but code size,** and was used for a while (zen-wasm: 1.6 ms to make a keyslot, 1.8 ms to open one). **FrodoKEM-976 was kept** for its security: level 3 like X-Wing, plain LWE, and a finished standard, where HQC-128 is level 1, a draft (FIPS 207) and a pre-release crate (spec/suites.md). Its costs are per device, per slot and per inbox connection, never per byte of data.
+* **FrodoKEM's AES variants** were about 2× faster natively, and 1.4× slower in WASM, which has no AES instructions.
+* **Classic McEliece's** 261 KB key doesn't fit one stored value, and making one took 252 ms in WASM.
+
 ## 6. Integrity: what it costs
 
 Integrity (docs/INTEGRITY.md) costs signatures, round trips and bytes. Where each is measured:
