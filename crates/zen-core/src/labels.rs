@@ -39,12 +39,12 @@ pub const SIG_ML_DSA_65: &str = "zen/v1/sig-ml-dsa-65";
 pub const DEVICE_SIG: &str = "zen/v1/device-sig";
 /// KDF: device X-Wing seed from a device secret.
 pub const DEVICE_KEM: &str = "zen/v1/device-kem";
-/// XOF: a device's 88-byte FrodoKEM seed from its device secret (spec/formats.md §7.1).
-pub const DEVICE_KEM_FRODO: &str = "zen/v1/device-kem-frodo";
-/// KDF: the combined X-Wing + FrodoKEM secret (spec/formats.md §7.6).
+/// KDF: a device's 32-byte HQC seed from its device secret (spec/formats.md §7.1).
+pub const DEVICE_KEM_HQC: &str = "zen/v1/device-kem-hqc";
+/// KDF: the combined X-Wing + HQC secret (spec/formats.md §7.6).
 pub const KEM_COMBINE: &str = "zen/v1/kem-combine";
-/// XOF: a service inbox's 88-byte FrodoKEM seed from its seed (spec/formats.md §13.3).
-pub const SVC_INBOX_FRODO: &str = "zen/v1/svc-inbox-frodo";
+/// KDF: a service inbox's 32-byte HQC seed from its seed (spec/formats.md §13.3).
+pub const SVC_INBOX_HQC: &str = "zen/v1/svc-inbox-hqc";
 /// KDF: hybrid identity seed of a password-derived key from its Argon2id output.
 pub const PASSWORD_SIG: &str = "zen/v1/password-sig";
 /// KDF: root secret of a zen-db database (spec/zendb.md §2.2).
@@ -179,9 +179,9 @@ pub const ALL: &[&str] = &[
     SIG_ML_DSA_65,
     DEVICE_SIG,
     DEVICE_KEM,
-    DEVICE_KEM_FRODO,
+    DEVICE_KEM_HQC,
     KEM_COMBINE,
-    SVC_INBOX_FRODO,
+    SVC_INBOX_HQC,
     PASSWORD_SIG,
     DB,
     DB_BOUNDARY,

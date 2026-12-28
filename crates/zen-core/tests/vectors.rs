@@ -74,7 +74,7 @@ fn keyslot_vectors_open_from_files() {
     assert_eq!(*fs.to_bundle(), bundle);
     let dev = vectors::fixture_device();
     assert_eq!(dev.public().encode(), hx(&k["device"]["device_public"]));
-    assert_eq!(dev.frodo_public(), &hx(&k["device"]["frodo_public"])[..]);
+    assert_eq!(dev.hqc_public(), &hx(&k["device"]["hqc_public"])[..]);
     let slot = hx(&k["device"]["slot"]);
     let extra = hx(&k["device"]["extra"]);
     // Without its extra the slot doesn't open (formats.md §12.2).

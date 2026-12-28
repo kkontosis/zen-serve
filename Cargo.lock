@@ -1220,21 +1220,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "frodo-kem"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b45ccffcedaaef8db88dbe462b74303fbdd676afd9e7f2b45f7c753ea433d7f"
-dependencies = [
- "ctutils",
- "hybrid-array",
- "kem",
- "rand_core 0.10.1",
- "sha3 0.12.0",
- "shake",
- "zeroize",
-]
-
-[[package]]
 name = "fuser"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1525,6 +1510,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hqc-kem"
+version = "0.1.0-rc.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "567c018731a79927e95c4dd5ff3e0e51b495c12c809d36c6e45d14cfab52ff9d"
+dependencies = [
+ "ctutils",
+ "pkcs8",
+ "rand 0.10.3",
+ "sha3 0.12.0",
+ "shake",
+ "subtle",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -4221,12 +4222,11 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "ed25519-dalek",
- "frodo-kem",
  "getrandom 0.4.3",
  "hex",
+ "hqc-kem",
  "ml-dsa",
  "opaque-ke",
- "rand_core 0.10.1",
  "rand_core 0.6.4",
  "serde_json",
  "sha2 0.10.9",
