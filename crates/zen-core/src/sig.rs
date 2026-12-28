@@ -28,8 +28,8 @@ pub const SIGNATURE_LEN: usize = 2 + ED25519_SIG_LEN + ML_DSA_65_SIG_LEN;
 pub const PUBLIC_IDENTITY_LEN: usize = 2 + 32 + ML_DSA_65_VK_LEN;
 /// X-Wing encapsulation key length.
 pub const XWING_EK_LEN: usize = x_wing::ENCAPSULATION_KEY_SIZE;
-/// Encoded device public key: `public_identity || xwing_ek[1216]`.
-pub const DEVICE_PUBLIC_LEN: usize = PUBLIC_IDENTITY_LEN + XWING_EK_LEN;
+/// Encoded device public key: `public_identity || xwing_ek[1216] || frodo_fp[32]`.
+pub const DEVICE_PUBLIC_LEN: usize = PUBLIC_IDENTITY_LEN + XWING_EK_LEN + 32;
 
 fn signed_message(purpose: &str, msg: &[u8]) -> Result<Vec<u8>> {
     if !labels::SIG_PURPOSES.contains(&purpose) {
@@ -151,11 +151,15 @@ impl PublicIdentity {
     }
 }
 
-/// A device's secret keys: a signing identity and an X-Wing decapsulation key,
-/// both derived from one 32-byte device secret.
+/// A device's secret keys: a signing identity, an X-Wing decapsulation key and
+/// a FrodoKEM key pair, all derived from one 32-byte device secret
+/// (spec/formats.md §7.1). The FrodoKEM pair is made when first needed, since
+/// signing doesn't need it and making it takes milliseconds.
 pub struct DeviceSecret {
     sig: SigningIdentity,
     kem: x_wing::DecapsulationKey,
+    frodo_seed: Zeroizing<[u8; crate::kem::FRODO_SEED_LEN]>,
+    frodo: std::sync::OnceLock<crate::kem::FrodoKeys>,
 }
 
 impl DeviceSecret {
@@ -166,6 +170,8 @@ impl DeviceSecret {
         DeviceSecret {
             sig: SigningIdentity::from_seed(&sig_seed),
             kem: x_wing::DecapsulationKey::from(*kem_seed),
+            frodo_seed: crate::kem::xof88(labels::DEVICE_KEM_FRODO, seed),
+            frodo: std::sync::OnceLock::new(),
         }
     }
 
@@ -184,11 +190,24 @@ impl DeviceSecret {
         &self.kem
     }
 
+    /// The device's FrodoKEM key pair.
+    pub fn frodo(&self) -> &crate::kem::FrodoKeys {
+        self.frodo
+            .get_or_init(|| crate::kem::FrodoKeys::from_seed(&self.frodo_seed))
+    }
+
+    /// The device's FrodoKEM public key (15,632 bytes), which the device
+    /// publishes beside its certificate (spec/api.md §15.2).
+    pub fn frodo_public(&self) -> &[u8] {
+        self.frodo().public()
+    }
+
     /// The public half.
     pub fn public(&self) -> DevicePublic {
         DevicePublic {
             sig: self.sig.public(),
             kem: self.kem.encapsulation_key().clone(),
+            frodo_fp: self.frodo().fingerprint(),
         }
     }
 }
@@ -198,13 +217,15 @@ impl DeviceSecret {
 pub struct DevicePublic {
     sig: PublicIdentity,
     kem: x_wing::EncapsulationKey,
+    frodo_fp: [u8; 32],
 }
 
 impl DevicePublic {
-    /// Encode as `public_identity || xwing_ek`.
+    /// Encode as `public_identity || xwing_ek || frodo_fp`.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = self.sig.encode();
         out.extend_from_slice(&self.kem.to_bytes());
+        out.extend_from_slice(&self.frodo_fp);
         out
     }
 
@@ -213,10 +234,12 @@ impl DevicePublic {
         if bytes.len() != DEVICE_PUBLIC_LEN {
             return Err(Error::Format);
         }
-        let (sig, kem) = bytes.split_at(PUBLIC_IDENTITY_LEN);
+        let (sig, rest) = bytes.split_at(PUBLIC_IDENTITY_LEN);
+        let (kem, frodo_fp) = rest.split_at(XWING_EK_LEN);
         Ok(DevicePublic {
             sig: PublicIdentity::decode(sig)?,
             kem: x_wing::EncapsulationKey::try_from(kem).map_err(|_| Error::Format)?,
+            frodo_fp: frodo_fp.try_into().map_err(|_| Error::Format)?,
         })
     }
 
@@ -232,6 +255,11 @@ impl DevicePublic {
 
     pub(crate) fn kem(&self) -> &x_wing::EncapsulationKey {
         &self.kem
+    }
+
+    /// `FP` of the device's FrodoKEM public key, which its certificate names.
+    pub fn frodo_fp(&self) -> [u8; 32] {
+        self.frodo_fp
     }
 }
 

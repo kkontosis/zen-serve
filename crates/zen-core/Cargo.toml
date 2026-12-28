@@ -22,6 +22,11 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }
 getrandom = "0.4"
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
+# FrodoKEM-976-SHAKE (spec/formats.md §7.6): pure Rust, checked against the
+# official KATs; pinned exactly, as a 0.x release.
+frodo-kem = { version = "=0.2.0", default-features = false, features = ["frodo976shake"] }
+# rand_core 0.10, the RNG traits frodo-kem's encapsulation takes.
+rand_core10 = { package = "rand_core", version = "0.10", default-features = false }
 x-wing = { version = "0.1", features = ["zeroize", "hazmat"] }
 zeroize = { version = "1.8", features = ["derive"] }
 serde_json = { version = "1", optional = true }
