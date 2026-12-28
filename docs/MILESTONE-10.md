@@ -637,6 +637,37 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     * **`docs:`:** STATS §5.9 gains the disk-share table (FrodoKEM, with HQC for comparison) and §5.9.1, the nine candidates compared, saying why FrodoKEM was kept. suites.md gains "Why FrodoKEM and not a cheaper KEM". The log.
     * The "Step 10.7, the hedge switched to HQC-128" section below is history now: the switch was made and undone.
     * **Checked here:** `npm run check` passes after rebuilding the wasm from the reverted source. The full `npx vitest run`'s first run failed `rustclient.test.ts`'s 3 tests: `target/debug/zen-client` was still the HQC build (17:22). Rebuilt with `cargo build -p zen-client`, they passed 3×; the rest of the run passed (748, 23 skipped). `cargo test -p zen-core` passes.
+    * Committed 4c66dc3 (`docs:`) and pushed. PR #91's title and description are back to FrodoKEM, with a section on the comparison and the revert.
+    * **CI green on both runs of 4c66dc3** (`client`, `devices`, `fdb`, `pure-rust`, `rust` passed; the benches and `openssh-pq` skipped). PR #91 is mergeable (clean), with no reviews. **Step 10.7 is done, with FrodoKEM-976;** PR #91 waits on review and merge. Plan mode came on as CI finished, so this line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * **Once plan mode ends:** nothing to do but wait. The 19:40 UTC check-in (trig_012bnex1Srj2RV1kvaT4dC7z) re-checks the PR; if it is still open after that, one more about 4 h on, up to 3 empty check-ins in a row.
+  * **Next, on the user's word:** once PR #91 is merged, restart from main by fast-forward, bringing these lines into `docs/MILESTONE-10.md`; then step 10.8 (SLH-DSA on the trust roots), its spike first.
+  * **PR #91 merged** (the user, 2026-12-28 18:44 UTC). **Step 10.7 is done, with FrodoKEM-976.** The PR's subscription ended with the merge, and the 19:40 check-in was cancelled.
+  * **Next, on the user's "go":**
+    1. Restart from main by fast-forward.
+    2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since 4c66dc3.
+    3. Plan step 10.8 in detail (its spike first), commit the plan, open a new PR, and subscribe.
+* **Step 10.8** (SLH-DSA on the trust roots):
+  * **Go** (the user, 2026-12-28). Plan mode came on with it. `origin/main` is 3f48957 (PR #91's merge), a fast-forward of the branch.
+  * **Survey begun** (read-only):
+    * `crates/zen-core/src/sig.rs`: `SIGNATURE_LEN` (:26) is `2 + ED25519_SIG_LEN + ML_DSA_65_SIG_LEN`. `PUBLIC_IDENTITY_LEN` (:28) is `2 + 32 + ML_DSA_65_VK_LEN`. `SigningIdentity::from_seed` is at :55, `sign(purpose, msg)` at :79, `PublicIdentity::verify` at :132, and `verify_device_cert` at :286.
+    * `crates/zen-core/src/labels.rs`: `SIG_ACL` (:141) and `SIG_FS_HEADER` (:155) are the trust-root purposes; `SIG_PURPOSES` is at :242.
+  * **The user asked whether to compact first: yes.** The survey is short so far and is logged above.
+  * **After compacting, on the user's "go":**
+    1. Restart from main by fast-forward (3f48957).
+    2. Copy this file to `docs/MILESTONE-10.md`, which brings in the lines since 4c66dc3.
+    3. Finish the survey:
+       * where `SIG_ACL` and `SIG_FS_HEADER` are signed and verified: zen-core, zen-server's ACL acceptance and header check, zen-client, zen-wasm and `packages/client`
+       * everything that hardcodes `PUBLIC_IDENTITY_LEN` or `SIGNATURE_LEN`, including TS and the vectors
+       * the `slh-dsa` crate's newest version, and whether it has SP 800-230's sets
+    4. Refine "Step 10.8 in detail" with what the survey finds, in plan mode.
+    5. Commit the plan, push, open a new PR, and subscribe.
+    6. Stop there: the spike and the code start on the user's next "go".
+  * **Go** (the user, after compacting). Restarted from main by fast-forward (3f48957); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since 4c66dc3. The survey finished, and "Step 10.8 in detail" refined with it. **What it changes:**
+    * Only user identities carry the SLH key. Its public key costs a tree of hashes to derive, so devices, which never sign trust roots, don't make one, and the device public stays 3,234 B.
+    * The server checks the ACL's third half. Headers stay verified by clients only: the server doesn't verify header signatures now.
+    * `slh-dsa` 0.2.0 is still the newest release, and upstream has no SP 800-230 sets; its parameter traits are crate-private and w is fixed at 16. So the spike's choice is between a pinned patch and SHAKE-128s.
+    * The spike's set choice also bounds the keygen (about 1 s in the wasm), since a password sign-in pays it.
+  * **Next:** commit `docs: step 10.8 plan`, push, open a new PR, and subscribe. Then stop: the spike and the code start on the user's next "go".
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -1874,44 +1905,78 @@ Suite 1 changes in place, since no deployed data needs compatibility.
 
 ## Step 10.8 in detail: SLH-DSA on the trust roots
 
-**Why scoped:** a signature is attacked when it is used, not by recording, so a broken signature can be replaced later by re-signing. What can't be re-signed easily is the **long-lived chains that clients pin**:
+**Why scoped:** a signature is attacked when it is used, not by recording, so a broken signature can be replaced later by re-signing. What can't easily be re-signed is the **long-lived chains that clients pin**:
 * the ACL (the membership log, every version kept)
 * signed fs headers
 
 So these, and only these, gain a third, hash-based half: **SLH-DSA**, in one of NIST SP 800-230's smaller parameter sets for limited signing, at level 1 with SHAKE. The user chose these over FIPS 205's SHAKE-128s, whose signatures are 7,856 B. The sets allow at most 2^24 signatures per key, which suits keys that sign only ACL and header versions. Its security rests only on hash functions.
 
 **What stays as now:**
-* Device-level signatures: commits, checkpoints, sessions, events and db roots stay Ed25519 + ML-DSA-65. They are frequent, and SLH-DSA's 7.9 KB and slow signing would cost on every one.
-* Device certificates do too. They are re-issuable, and inside the ACL they are covered by the ACL's own signature. They add 7.9 KB each to an ACL that is already near its value limit.
+* **Device-level signatures:** commits, checkpoints, sessions, events and db roots stay Ed25519 + ML-DSA-65. They are frequent, and SLH-DSA's size and slow signing would cost on every one.
+* **Device certificates** stay too. They are re-issuable, and inside the ACL they are covered by the ACL's own signature.
+
+**Survey (this session):**
+* **Who signs the trust roots:** only user identities (admins), never devices.
+  * The ACL: `zen-client/src/acl.rs:105`, `packages/client/src/acl.ts:40`, and the test helper `zen-server/tests/common/mod.rs:103`.
+  * Headers: `SignedHeader::sign` (`zen-core/src/header.rs:370`), called from `zen-client/src/fs.rs:122` and from wasm's `signHeader` (`zen-wasm/src/crypto.rs:1341`, used by `packages/client/src/fs.ts:266`).
+* **Who verifies them:**
+  * The ACL: the server (`zen-server/src/acl.rs:282`, version acceptance), `zen-client/src/acl.rs:98`, `packages/client/src/acl.ts:194` (through `zw.verifySignature`), and the vectors' test (`zen-core/tests/vectors.rs:416`).
+  * Headers: clients only (`zen-client/src/fs.rs:268`; wasm's `verifySignedHeader`, `zen-wasm/src/integrity.rs:380`, used by `packages/client/src/fs.ts:196`). **The server doesn't verify header signatures**: it decodes headers only for their extras (10.7).
+* **The lengths:**
+  * `SIGNATURE_LEN` is checked by `SignedHeader::decode` (`header.rs:420`), checkpoints (`zen-core/src/integrity.rs:431`), device certificates (`sig.rs:289`), and the overheads of `zen-client/src/integrity.rs:30` and `packages/client/src/integrity.ts:86` (checkpoints; unchanged).
+  * `PUBLIC_IDENTITY_LEN` is used by `DevicePublic::decode` (`sig.rs:237`), so the device public's layout depends on it.
+  * spec/formats.md §7's table (`:196`–`:198`) and the certificate body (`:217`).
+* **Where identities come from:**
+  * `SigningIdentity::from_seed`: user identities (`zen-client/src/device.rs:40`, `:48`; wasm `crypto.rs:1311`), password identities (`zen-core/src/pwkey.rs:54`, derived at each password sign-in), and devices' signing halves (`DeviceSecret`, `sig.rs:171`).
+  * `public()` is called often: fingerprints at sign-in, certificates, the vault (`packages/client/src/local/vault.ts:160`), sessions.
+* **The crate:** `slh-dsa` 0.2.0 is still the newest release (crates.io index), and upstream's master (RustCrypto/signatures c988c2c) has no SP 800-230 sets. Its parameter traits (`WotsParams`, `XmssParams`, `HypertreeParams`, `ForsParams`, `HashSuite`) are still `pub(crate)`, and WOTS+ fixes w = 16 (`wots.rs:10`). Master adds `SigningKey::from_seed` and Keccak batching since 0.2.0.
+
+**What the survey changes in the design:**
+1. **Only user identities carry the SLH key.** An SLH-DSA public key is the root of the top XMSS tree, so deriving it costs a tree of hashes (tens to hundreds of milliseconds, more in wasm; the spike measures it). Devices never sign trust roots, so their signing halves don't derive one, and the device public stays 3,234 B.
+   * `PublicIdentity` gains `slh: Option<[u8; 32]>`. It encodes as 1,986 B without it (devices) and 2,018 B with it (users).
+   * `SigningIdentity::from_seed` makes a user identity. `DeviceSecret` uses a new `SigningIdentity::device_from_seed`, without SLH.
+   * A user's SLH key is made when first needed and kept (a `OnceLock`, as `DeviceSecret`'s Frodo key), so `public()` pays the keygen once per process. A password sign-in pays it once per sign-in, which the spike's numbers must make acceptable.
+2. **The server verifies the ACL's third half; headers stay client-verified,** as now.
+3. **The signature budget is the signer's to keep.** The versions are inside the signed messages, so the signer refuses to sign past the caps, and verifiers refuse versions past them too. The server's limits are a second line.
 
 ### 1. Spike (scratchpad, logged here)
 
-* **SP 800-230's status and its level-1 SHAKE sets:** final, or still the April 2026 draft? Log each set's parameters (n, h, d, h′, a, k, w), its signature size, and NIST's vectors if there are any.
-* **The crate:** RustCrypto `slh-dsa` 0.2.0 has only FIPS 205's twelve sets, and its parameter traits (`WotsParams`, `XmssParams`, `HypertreeParams`, `ForsParams`) are crate-private, so a new set can't be defined from outside. Check a newer release and upstream's issues and PRs for SP 800-230. Its KATs pass, and it builds for wasm32.
+* **SP 800-230's status and its level-1 SHAKE sets:** final, or still the April 2026 draft? NIST's site is blocked here, so the parameters come from public sources reachable here (GitHub, crates, papers' artifacts), each source named in the log.
+  * Each set's parameters (n, h, d, h′, a, k, lg_w, m), its signature size, and how security degrades past 2^24 signatures.
+  * NIST's vectors, if any are published (ACVP's gen-val JSON on GitHub, for example).
+* **The crate:** RustCrypto `slh-dsa` 0.2.0 (above). Its KATs pass for SHAKE-128s, and it builds for wasm32.
 * **The choice, in this order:**
   1. **A release with the sets:** use it.
-  2. **Otherwise, a patch of the sets' type parameters** (`Shake<N, M>` plus the four trait impls), if every chosen set keeps FIPS 205's w = 16. Use it through `[patch.crates-io]` pinned to a commit, checked against NIST's vectors, and offered upstream as a PR. TECH_DEBT `TD-SLH-DSA-PATCH` drops it once a release has the sets.
-  3. **Otherwise** (another w, which the crate's WOTS+ fixes at 16, no vectors, or the sets withdrawn): use SHAKE-128s for now, and add a TECH_DEBT entry to switch. The log says why.
-* **Of the allowed sets,** the smallest signature whose signing in Node's wasm takes at most about 5 s.
-* **Timings:** keygen, signing and verifying in Rust and in Node's wasm, for the chosen set and for SHAKE-128s.
-* **The signature budget:** a key's trust-root signatures are at most the ACL versions plus the header versions it signs. The spike computes the bound from the server's limits, and the `spec:` commit caps the chains so that it stays under 2^24: ACL versions at most 2^22, and header versions per fs at most 2^22 divided by the configured fs count.
+  2. **Otherwise, a patch of the sets' type parameters** (`Shake<N, M>` plus the four trait impls), if every chosen set keeps FIPS 205's w = 16. Use it through `[patch.crates-io]` pinned to a commit of a fork, checked against NIST's vectors, and offered upstream as a PR. TECH_DEBT `TD-SLH-DSA-PATCH` drops it once a release has the sets.
+  3. **Otherwise** (another w, no vectors, or the sets withdrawn): use SHAKE-128s for now, and add a TECH_DEBT entry to switch. The log says why.
+* **Of the allowed sets,** the smallest signature whose signing in Node's wasm takes at most about 5 s, and whose keygen (the public key) takes at most about 1 s there, since a password sign-in pays it.
+* **Timings:** keygen, signing and verifying in Rust and in Node's wasm, for the chosen set and for SHAKE-128s. Also the wasm's growth.
+* **The signature budget:** a key's trust-root signatures are at most the ACL versions plus the header versions it signs. The spike computes the bound from the server's limits, and the `spec:` commit caps the chains so that it stays under 2^24 (ACL versions at most 2^22, header versions per fs at most 2^16, and an admin's key signs headers of at most 2^6 fs before the budget is spent), or a per-signer count if the caps are too tight in practice.
 
-### 2. `spec:` commit (formats.md §7, §9.2, §12.1; labels.md; suites.md)
+### 2. `spec:` commit (formats.md §7, §9.2, §12.1; api.md; labels.md; suites.md)
 
-* **The public identity** gains `slh_pk[32]`: `format ‖ suite ‖ ed25519_pk ‖ ml-dsa-65_vk ‖ slh_pk`, 2,018 B. Its key is derived from the identity seed with `KDF("zen/v1/sig-slh-dsa", seed, "")`, expanded to SK.seed ‖ SK.prf ‖ PK.seed.
-* **A trust-root signature** (purposes `acl` and `fs-header`) is `hybrid signature ‖ SLH-DSA.Sign(SM)`. FIPS 205's deterministic variant, with an empty context. All three halves must verify.
-* **Other purposes are unchanged.**
+* **The public identity:**
+  * Users: `format ‖ suite ‖ ed25519_pk ‖ ml-dsa-65_vk ‖ slh_pk`, 2,018 B.
+  * Devices' signing halves: as now, 1,986 B, with no SLH key.
+  * A user's SLH key is derived from the identity seed with `KDF("zen/v1/sig-slh-dsa", seed, "")`, expanded to SK.seed ‖ SK.prf ‖ PK.seed (a labelled XOF, as `XOF88`).
+* **A trust-root signature** (purposes `acl` and `fs-header`) is `hybrid signature ‖ SLH-DSA.Sign(SM)`. It uses FIPS 205's deterministic variant, with an empty context. All three halves must verify, and the signer's identity must have an SLH key.
+* **Other purposes are unchanged.** A signature with a third half is refused for them.
+* **The caps:** an ACL version or a header version past its cap is refused by the signer, by clients and by the server (409).
 * **labels.md:** the derivation label, and which purposes are trust roots.
-* **suites.md:** the table's row for the trust roots.
+* **suites.md:** the post-quantum table's row for the trust roots.
 
-### 3. Code
+### 3. Code (`core:`, `server:`, `client:` commits)
 
 * **zen-core:**
-  * `sig.rs`: the SLH key in `SigningIdentity` and `PublicIdentity`
-  * `sign` and `verify` take the third half for the trust-root purposes
-  * the vectors regenerated
-* **zen-server:** ACL acceptance (§9.3 rule 2) and header verification check it.
-* **zen-client and packages/client:** ACL updates and header signing.
+  * `sig.rs`:
+    * the SLH key in `SigningIdentity` (lazy) and in `PublicIdentity` (optional)
+    * `device_from_seed`
+    * `sign` and `verify` adding and checking the third half for the trust-root purposes
+    * `TRUST_ROOT_SIGNATURE_LEN`
+  * `header.rs`: `SignedHeader`'s signature length.
+  * `labels.rs`, and the vectors regenerated (every user fingerprint changes).
+* **zen-server:** ACL acceptance (§9.3 rule 2) checks it, and the caps.
+* **zen-client and packages/client:** ACL updates and header signing, through zen-core and the wasm. The TS code passes signatures through, so it may need no change beyond tests.
 * **zen-wasm:** the same, through the wasm.
 
 ### Tests and controls
@@ -1920,21 +1985,32 @@ So these, and only these, gain a third, hash-based half: **SLH-DSA**, in one of 
   * the third half verifies
   * a signature with a broken SLH half is refused, and so is one without the half
   * device purposes refuse a third half
-* **The server:** an ACL version signed without the SLH half is refused.
+  * a device identity can't sign a trust root
+  * a user identity's public form round-trips at 2,018 B, a device's at 1,986 B
+* **The server:** an ACL version signed without the SLH half is refused, and so is one past the cap.
 * **End to end:**
   * the ACL chain is walked
   * a signed header is pinned
   * the existing integrity tests pass
-* **Negative controls:**
+* **Negative controls,** each run once and restored, each failing its test:
   1. the SLH half not checked: the broken-half test
   2. the trust-root purposes not requiring it: the server's ACL test
-* **STATS:** the ACL version's growth (+7.9 KB, once per version), and the signing time an admin sees.
+  3. a header verified without its third half: the header's tamper test
+* **STATS:** the ACL version's and the signed header's growth (once per version), the signing time an admin sees, the verify time of a long ACL chain, and the keygen a password sign-in pays.
+
+### Verification
+
+* fmt; clippy `-D warnings` (the workspace with all and default features, `--no-default-features`, wasm32 for zen-wasm and zen-core).
+* `cargo test --workspace --features zen-server/test-utils`, and zen-ublk's FUSE device tests.
+* `scripts/build-wasm.sh`; `npm run check`; then `cargo build -p zen-client` for `rustclient.test.ts`.
+* `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3×, then the full suite once. Playwright once.
+* CI green on both runs.
 
 **Defaults chosen (overridable):**
 * SLH-DSA on `acl` and `fs-header` only.
-* SP 800-230's level-1 SHAKE set with the smallest signature that signs in at most about 5 s in the wasm. The fallback is FIPS 205's SHAKE-128s, as the spike's order says.
-* The chains are capped so that a key never signs 2^24 times. A server refuses an ACL or header version past its cap (409).
-* Every identity carries the 32-byte SLH key, used only for these purposes.
+* SP 800-230's level-1 SHAKE set with the smallest signature that signs in at most about 5 s and makes its key in at most about 1 s in the wasm. The fallback is FIPS 205's SHAKE-128s, as the spike's order says.
+* Only user identities carry the SLH key; devices don't.
+* The chains are capped so that a key never signs 2^24 times.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
