@@ -278,7 +278,11 @@ pub fn router(st: Shared) -> Router {
         .route("/v1/acl/get", post(acl::get))
         .route("/v1/fs/list", post(acl::fs_list))
         .route("/v1/fs/header/get", post(acl::header_get))
-        .route("/v1/fs/header/put", post(acl::header_put))
+        // 256 device slots' extras of 15,792 B each (formats.md §12.2).
+        .route(
+            "/v1/fs/header/put",
+            post(acl::header_put).layer(DefaultBodyLimit::max(8 << 20)),
+        )
         .route("/v1/grv", post(kv::grv))
         .route("/v1/kv/get", post(kv::get))
         .route("/v1/kv/range", post(kv::range))
@@ -325,6 +329,8 @@ pub fn router(st: Shared) -> Router {
         .route("/v1/checkpoint/get", post(integrity::get))
         .route("/v1/devices/register", post(integrity::register))
         .route("/v1/devices/get", post(integrity::devices_get))
+        .route("/v1/devices/kem/put", post(integrity::kem_put))
+        .route("/v1/devices/kem/get", post(integrity::kem_get))
         .route("/v1/lease", post(lease::lease))
         .route("/v1/stream", get(stream::ws))
         .fallback(statics::fallback);

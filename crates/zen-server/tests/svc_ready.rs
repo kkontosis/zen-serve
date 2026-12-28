@@ -70,6 +70,7 @@ async fn a_connection_queued_while_the_watch_rearms_is_announced() {
             idle_secs: 300,
             resume: true,
             inbox: None,
+            inbox_file: None,
         })
     })
     .await;

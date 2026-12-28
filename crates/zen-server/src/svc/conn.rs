@@ -744,11 +744,18 @@ impl Conn {
         let cfg = &self.svc.cfg;
         let inbox = match &cfg.inbox {
             Some(pk) => {
-                let (ct, key) = inbox_encaps(pk, self.fs, &self.id, &self.conn, &mut OsRng)
-                    .map_err(|e| internal(format!("inbox encapsulation: {e}")))?;
+                // X-Wing and FrodoKEM (formats.md §13.3): milliseconds of CPU,
+                // so off the async workers.
+                let (pk, fs, id, conn) = (pk.clone(), self.fs, self.id.clone(), self.conn);
+                let (ct, key) = tokio::task::spawn_blocking(move || {
+                    inbox_encaps(&pk, fs, &id, &conn, &mut OsRng)
+                })
+                .await
+                .map_err(|e| internal(format!("inbox encapsulation: {e}")))?
+                .map_err(|e| internal(format!("inbox encapsulation: {e}")))?;
                 let _ = self.inbox.set(key);
                 Some(Inbox {
-                    v: 1,
+                    v: 2,
                     ct: ByteBuf::from(ct),
                 })
             }

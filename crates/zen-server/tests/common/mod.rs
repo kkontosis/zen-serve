@@ -309,6 +309,16 @@ impl Harness {
 
     /// Device sign-in signing `origin`, sending `host` as the `Host` header.
     pub async fn sign_in_at(&self, u: &User, origin: &str, host: &str) -> Result<Vec<u8>, ApiErr> {
+        Ok(self.session_at(u, origin, host).await?.token)
+    }
+
+    /// Device sign-in, the whole response.
+    pub async fn session(&self, u: &User) -> Result<Session, ApiErr> {
+        self.session_at(u, &self.origin(), &self.host_header())
+            .await
+    }
+
+    async fn session_at(&self, u: &User, origin: &str, host: &str) -> Result<Session, ApiErr> {
         let c: Challenge = self.call("/v1/auth/challenge", None, &Empty {}).await?;
         let origin = origin.to_string();
         let sig = u
@@ -330,7 +340,7 @@ impl Harness {
                 host,
             )
             .await?;
-        Ok(s.token)
+        Ok(s)
     }
 
     pub async fn put_acl(

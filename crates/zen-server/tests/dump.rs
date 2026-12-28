@@ -394,6 +394,7 @@ async fn relay_keys_count_as_empty() {
             idle_secs: 300,
             resume: true,
             inbox: None,
+            inbox_file: None,
         })
     })
     .await;

@@ -40,6 +40,7 @@ fn service(f: impl FnOnce(&mut ServiceConfig)) -> impl FnOnce(&mut Config) {
             idle_secs: 300,
             resume: true,
             inbox: None,
+            inbox_file: None,
         };
         f(&mut s);
         c.service.push(s);

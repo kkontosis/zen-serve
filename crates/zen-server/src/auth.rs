@@ -421,7 +421,11 @@ pub async fn session(
         challenge,
         origin: &origin,
     };
-    issue_session(&st, user_fp, device_fp, AuthMethod::DeviceKey, Some(signed)).await
+    let Cbor(mut session) =
+        issue_session(&st, user_fp, device_fp, AuthMethod::DeviceKey, Some(signed)).await?;
+    // Tell the device whether to publish its FrodoKEM key (api.md §3.2).
+    session.device_kem = Some(crate::integrity::has_device_kem(&st, &device_fp).await?);
+    Ok(Cbor(session))
 }
 
 /// What a sign-in signed: the challenge it spends and the origin it names.
@@ -479,6 +483,7 @@ pub async fn issue_session(
         user_fp: user.to_vec(),
         device_fp: cred.to_vec(),
         method: Some(method.name().into()),
+        device_kem: None,
     }))
 }
 

@@ -1280,7 +1280,14 @@ async fn fs_headers_cas() {
     h.claim(&admin, &[]).await;
     let tok = h.sign_in(&admin).await.unwrap();
     let empty: Header = h
-        .call("/v1/fs/header/get", Some(&tok), &HeaderGet { fs: 1 })
+        .call(
+            "/v1/fs/header/get",
+            Some(&tok),
+            &HeaderGet {
+                fs: 1,
+                device: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(empty.header, None);
@@ -1292,6 +1299,7 @@ async fn fs_headers_cas() {
                 fs: 1,
                 header: b"slots".to_vec(),
                 expect: None,
+                extras: vec![],
             },
         )
         .await
@@ -1304,6 +1312,7 @@ async fn fs_headers_cas() {
                 fs: 1,
                 header: b"x".to_vec(),
                 expect: None,
+                extras: vec![],
             },
         )
         .await;
@@ -1316,12 +1325,20 @@ async fn fs_headers_cas() {
                 fs: 1,
                 header: b"slots2".to_vec(),
                 expect: Some(v1.version),
+                extras: vec![],
             },
         )
         .await
         .unwrap();
     let got: Header = h
-        .call("/v1/fs/header/get", Some(&tok), &HeaderGet { fs: 1 })
+        .call(
+            "/v1/fs/header/get",
+            Some(&tok),
+            &HeaderGet {
+                fs: 1,
+                device: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(got.header.as_deref(), Some(&b"slots2"[..]));
