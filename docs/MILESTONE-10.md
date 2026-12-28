@@ -584,6 +584,22 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     * Reproduced: with a 400 ms sleep before the ack, the old test failed with CI's `not_leader: lease token is not current`, and the fixed one passed. The sleep was then removed.
     * On FDB 7.3.79: the test passed 5×, and the whole `api.rs` file (19 tests) passed. `api.rs` also passed on the embedded backend. fmt and clippy `-D warnings` on zen-server are clean.
     * The 15:26 check-in's cancel was refused (by the session's permission check, not the user), so it stays. It only re-checks the PR.
+  * Committed 808a8fe and pushed. **CI green on both runs of 808a8fe** (every job; the benches and `openssh-pq` skipped). PR #91 is mergeable (clean), with no reviews.
+  * The 15:26 check-in (trig_017dJm4qRHDJZpfqcCqr3ise, written for d6bd7f7) found nothing new on 808a8fe.
+  * **Before merging, the user asked which post-quantum hedge costs least.** Nine KEMs were measured in the scratchpad (`pqbench/`, `mcebench/`), on every overhead: transfer, disk, RAM, CPU (native and wasm), and code size.
+    * **HQC-128 is the least expensive on every row but code size.** Against FrodoKEM-976-SHAKE: a 2,241 B key (not 15,632) and a 4,433 B ciphertext (not 15,792); about 1 ms to open a slot in wasm (not 9); a 56 KB peak (not 2 MB); no wasm memory kept (not 1.9 MiB). It adds about 9 KB more gzipped wasm and 24 KB more server binary.
+    * **HQC-192 is the cheapest at level 3:** a 4,514 B key, an 8,978 B ciphertext, 1.1/2.0/3.0 ms in wasm.
+    * HQC's 100 official vectors pass for each level (`hqc-kem` 0.1.0-rc.3, a pre-release).
+    * Classic McEliece's 261 KB key doesn't fit one FDB value. FrodoKEM's AES variants are slower in wasm than SHAKE.
+  * **The user chose HQC-128** (2026-12-28) as the new hedge, replacing FrodoKEM-976-SHAKE, before PR #91 merges. Planned in detail below ("Step 10.7, the hedge switched to HQC-128").
+  * **The user asked what share of disk changes.** None per file, chunk, row, event or message: those are sealed with the fs's symmetric keys. The KEM bytes are per device (its key), per device × fs (a header slot's extra) and per connection to a service with an inbox, never per item, so they don't grow with data.
+    * **The worst case is a near-empty fs.** Its disk is then its slots: X-Wing alone 1,284 B per device; +15,824 B with FrodoKEM (about +1,230%); +4,465 B with HQC-128 (about +350%).
+    * **An inbox connection record** (about 1.2 KB): about +1,300% with FrodoKEM, +370% with HQC-128. Its stream data is not affected.
+    * **With data, the share falls fast.** An fs shared by 10 devices holding 10 MB: +1.6% with FrodoKEM, +0.45% with HQC-128. Holding 1 GB: +0.016% and +0.0045%.
+  * **On approval of this plan:** implement it as that section says, on PR #91's branch.
+  * **Approved** (the user, after asking whether X-Wing had been broken: it hasn't, and it stays; HQC-128 is insurance beside it).
+    * **Item 1:** the crates.io source of `hqc-kem` 0.1.0-rc.3 is the same as the clone's `hqc-kem/src` (`diff -r`), whose KATs passed. Its constant-time check is upstream's BINSEC job (`cargo checkct`), which needs an OCaml toolchain; not run here, and TD-HQC-RC says so.
+    * **`spec:`:** formats.md §6, §7.1, §7.2, §7.6, §12, §12.2, §13.3; api.md §3.2, §4.4 (each extra 4,433 B, the body limit 2 MiB), §15.2; keyspace.md; labels.md; svc.md §2; suites.md (why HQC, why level 1); TECH_DEBT (`TD-HQC-RC`, and the wording of three entries). **A change from the plan:** `labels.rs` goes in the `core:` commit, not the `spec:` one, since renaming its constants breaks the build until the code follows.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -631,7 +647,7 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
 * two handlers, one killed mid-clone and mid-push: the other takes over (svc.md §6)
 * tests with OpenSSH 9.6 and 10.6p1 (a hybrid user key)
 
-**10.7, FrodoKEM for keys at rest** (detail below): X-Wing + FrodoKEM-976 for device keys, device keyslots and service inboxes. FrodoKEM's keys and ciphertexts are stored beside the ACL and the header, not inside them.
+**10.7, a second KEM for keys at rest** (detail below): X-Wing + FrodoKEM-976 for device keys, device keyslots and service inboxes, then switched to **HQC-128**, the cheapest hedge measured (the user's choice). Its keys and ciphertexts are stored beside the ACL and the header, not inside them.
 
 **10.8, SLH-DSA on the trust roots** (detail below): a third, hash-based signature half on ACL versions and signed fs headers, in SP 800-230's smaller sets for limited signing.
 
@@ -1701,6 +1717,123 @@ Suite 1 changes in place, since no deployed data needs compatibility.
 * **Added to X-Wing, not replacing it.**
 * **Keys and ciphertexts beside the ACL and the header,** named by their hash, because of the 100,000 B value limit.
 * **Suite 1 changed in place** (no deployed data).
+
+## Step 10.7, the hedge switched to HQC-128
+
+**Context:** before PR #91 merged, the user asked which post-quantum hedge costs least, and chose **HQC-128** (NIST's code-based KEM, draft FIPS 207) to replace FrodoKEM-976-SHAKE beside X-Wing. Measured in the scratchpad (`pqbench/`), HQC-128 is cheaper on every overhead but code size:
+* key: 2,241 B, not 15,632
+* ciphertext: 4,433 B, not 15,792
+* about 1 ms per slot in wasm, not 9
+* peak memory 56 KB, not 2 MB; no wasm memory kept, not 1.9 MiB
+* about +9 KB more gzipped wasm, and +24 KB more server binary
+
+**The trade-offs:**
+* It is level 1, below X-Wing's level 3.
+* It rests on codes, not lattices, so it also hedges against an attack on plain lattices.
+* The crate is a pre-release, `hqc-kem` 0.1.0-rc.3, pinned exactly. NIST's 100 vectors per level pass.
+
+**The design stays:** extras beside the header, device keys beside certificates (`devices/kem/put|get`, `device_kem`), the v2 inbox, the combiner's shape. Only the second KEM, its sizes, the seed derivation, labels, vectors and docs change. Suite 1 changes in place, since no data is deployed.
+
+**Survey (this session):**
+* **`hqc-kem` 0.1.0-rc.3's API** (`hqc_kem::hqc128`):
+  * `generate_key_deterministic(&[u8; 32])`, so the 88-byte `XOF88` goes away.
+  * `EncapsulationKey::try_from(&[u8])`, `Ciphertext::try_from(&[u8])`.
+  * `encapsulate_deterministic(m: &[u8; 16], salt: &[u8; 16])` takes its randomness as bytes, so our `Rng` fills them, and the `rand_core10` adapter and dependency go.
+  * `decapsulate(&ct)`, with FIPS 207's implicit rejection.
+  * The shared secret is 32 B, not 24.
+  * Default features `kgen, ecap, dcap, std`; it depends on `rand` 0.10 (no default features), `sha3`, `shake`, `ctutils` and `subtle`. It built for wasm32 in the scratchpad.
+* **Where FrodoKEM is named:** 154 files, mostly comments and the getter `frodoPublic` (70 uses in TS tests).
+  * zen-core: `kem.rs` (`FrodoKeys`, `FrodoPublic`, `FRODO_*`, `xof88`, the `Adapter`), `sig.rs` (`frodo_seed`, `frodo()`, `frodo_public()`, `frodo_fp`), `keyslot.rs` (`DEVICE_EXTRA_LEN`), `svc.rs` (`INBOX_*_LEN`, `InboxSecret`), `labels.rs` (`DEVICE_KEM_FRODO`, `SVC_INBOX_FRODO`), `vectors.rs`.
+  * zen-server: `acl.rs` (`frodo` map, the extra's length), `integrity.rs` (`device_frodo_fp`, the key's length), `lib.rs:284` (header/put's 8 MiB limit).
+  * zen-client `session.rs`; zen-wasm `crypto.rs` (`frodoPublic`, `create_device_slot`); zen-proto.
+  * TS: `packages/client/src/{client,fs,session}.ts`, `packages/sw/src/enroll.ts`, `packages/svc/src/serve.ts`, `packages/client/test/frodokem.test.ts`.
+
+### 1. Checks before the spec (scratchpad, logged)
+
+* The crates.io source of `hqc-kem` 0.1.0-rc.3 is the same as the KEMs clone's `hqc-kem/` whose KATs passed (959bbcc), by a `diff -r` of `src/`.
+* Its constant-time check (`cfg(hqc_checkct)`, the ignored `checkct_hqc128_decoder`) is run if this machine has its tool; otherwise the log says so.
+
+### 2. `spec:` commit
+
+* **formats.md:**
+  * **§7.6:** X-Wing + HQC-128, with `ss_h` 32 B.
+    ```
+    secret = KDF("zen/v1/kem-combine", ss_x, ss_h ‖ FP(ct_x) ‖ FP(ct_h) ‖ FP(ek_h))
+    ```
+  * **§7.1:** the device's HQC seed is `KDF("zen/v1/device-kem-hqc", secret, "")`, 32 B. `XOF88` is removed.
+  * **§7.2:** `hqc_fp` replaces `frodo_fp`; the device public stays 3,234 B.
+  * **§6, §12.2:** `hqc_ct_fp` replaces `frodo_ct_fp`; the extra is 4,433 B.
+  * **§13.3:** the inbox key is 3,457 B and its ciphertext 5,553 B. The inbox's HQC seed is `KDF("zen/v1/svc-inbox-hqc", seed, "")`.
+* **api.md:**
+  * §15.2: `devices/kem/put` takes 2,241 B.
+  * §4.4: each extra is 4,433 B, and header/put's body limit drops to **2 MiB** (256 extras are 1.13 MB).
+* **keyspace.md** and **svc.md §2:** the sizes. `inbox_file` stays; a 6,914-digit hex key is still unwieldy in TOML.
+* **suites.md:**
+  * The table: keys at rest are "X-Wing + HQC-128 (codes)".
+  * The paragraph: why a code-based hedge; why level 1 (the hedge's cost, measured); FIPS 207 is a draft.
+* **labels.md** and `labels.rs`, as one change so the registry test passes: `zen/v1/device-kem-hqc` and `zen/v1/svc-inbox-hqc` replace the two `-frodo` labels.
+* **TECH_DEBT:** a new `TD-HQC-RC`: `hqc-kem` is a pre-release, pinned. Move to a release and re-run the KATs when one exists, and follow FIPS 207's final text.
+
+### 3. Code (`core:`, `server:`, `client:` commits)
+
+* **The naming convention:** each `frodo` name becomes `hqc`, with the same shape: `HqcKeys`, `HqcPublic`, `HQC_EK_LEN`, `HQC_CT_LEN`, `hqc_fp`, `hqc()`, `hqc_public()`, `hqcPublic` in wasm and TS, and `hqckem.test.ts`. A plain rename, by `sed` over the listed names, then read over.
+* **zen-core:**
+  * Cargo: `hqc-kem = { version = "=0.1.0-rc.3", default-features = false, features = ["kgen", "ecap", "dcap", "alloc"] }`; `frodo-kem` and `rand_core10` removed.
+  * `kem.rs`:
+    * keygen from a 32-byte seed
+    * encapsulation fills `m` (16 B) and `salt` (16 B) from our `Rng`, zeroizing `m` after
+    * decapsulation
+    * `xof88` and the `Adapter` removed
+  * `sig.rs`: the device's seed by the KDF. Its key pair stays lazy; at 0.14 ms it could be eager, but lazy costs nothing.
+  * `keyslot.rs`, `svc.rs`, `labels.rs`, `vectors.rs`, with the vectors regenerated.
+* **zen-server:** the lengths through `zen_core::kem::HQC_*`, the error texts, and the 2 MiB limit.
+* **zen-client, zen-wasm, zen-proto:** the rename and the docs.
+* **TS:** the rename (`frodoPublic` → `hqcPublic`), `no_kem`'s and `no_extra`'s messages, and the comments.
+
+### Tests and controls
+
+* The existing tests carry over with the rename:
+  * the combined KEM's unit tests, `combine_binds_every_input` among them
+  * the device-slot tests: sizes, a wrong key, compact, tampered, swapped, `join_extra`, the header's extras
+  * the vectors
+  * `header_extras_follow_the_slots`, `device_kems`
+  * zen-client's
+  * `hqckem.test.ts` (4)
+  * svcvectors' `InboxSecret`
+* Size asserts change to HQC's.
+* **New:** a unit test that HQC's implicit rejection gives a different secret for a flipped `ct_h`, rather than an error, as the open's fp check assumes.
+* **Negative controls,** the same four as 10.7's, each run once and restored, each failing its test:
+  1. the combiner without `ss_h`
+  2. the server not checking the kem's fp
+  3. the open not checking the extra's fp (and `join_extra`'s check)
+  4. the inbox on X-Wing alone
+* Also run the zen-blk and zen-ublk tests (the FUSE ones here), which 10.7's CI run caught.
+
+### Docs (`docs:` commit)
+
+* **STATS:**
+  * §5.9 becomes "Keys at rest with HQC", re-measured in zen-core and zen-wasm as before: keyslot make and open, inbox encaps and decaps, keygen.
+  * The sizes.
+  * A new table: the comparison of the nine KEMs (every overhead), with the disk-share figures the user asked for.
+  * §4 and §4.1: the server binary and `zen_wasm_bg.wasm`.
+* **CLIENT.md:** the sizes and `hqcPublic`.
+* **spec/OPS.md §10:** "Keys at rest: HQC pitfalls": the pre-release pin, level 1, and the body limit.
+* **The log.**
+
+### Verification
+
+* fmt; clippy `-D warnings`: the workspace with all and default features, `--no-default-features`, and wasm32 for zen-wasm and zen-core.
+* `cargo test --workspace --features zen-server/test-utils`, and zen-ublk's FUSE device tests.
+* `scripts/build-wasm.sh`; `npm run check`; biome and the eleven `tsc -p` projects.
+* `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3×, then the full suite once.
+* Playwright once, through the temporary config.
+* Push, update PR #91's title and description (FrodoKEM → HQC-128, the comparison table), and confirm CI green on both runs.
+
+**Defaults chosen (overridable):**
+* **Names say `hqc`,** as they said `frodo`.
+* **header/put's body limit is 2 MiB.**
+* **The device's HQC key stays lazy.**
+* **`inbox_file` is kept.**
 
 ## Step 10.8 in detail: SLH-DSA on the trust roots
 

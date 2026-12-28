@@ -34,8 +34,8 @@ The layout zen-serve uses in its ordered key-value store. Both backends use exac
 | Key | Value |
 |---|---|
 | `pack("kv", fs) ‖ stored_key` | `versionstamp ‖ sealed value` (formats.md §4) |
-| `pack("hdr", fs)` | `versionstamp ‖ header blob` (volume header + keyslots; the server reads only its signed form and its device slots' `frodo_ct_fp`) |
-| `pack("hdrx", fs, fp)` | a device slot's extra, its FrodoKEM ciphertext (formats.md §12.2); `fp` = `FP(extra)`, a 32-byte element. Kept exactly while the header's slots name it |
+| `pack("hdr", fs)` | `versionstamp ‖ header blob` (volume header + keyslots; the server reads only its signed form and its device slots' `hqc_ct_fp`) |
+| `pack("hdrx", fs, fp)` | a device slot's extra, its HQC ciphertext (4,433 B, formats.md §12.2); `fp` = `FP(extra)`, a 32-byte element. Kept exactly while the header's slots name it |
 | `pack("q", fs, "bytes")` | `i64` little-endian, atomic add: bytes used by KV values and events |
 | `pack("q", fs, "keys")` | `i64` little-endian, atomic add: number of KV keys |
 
@@ -197,7 +197,7 @@ changed(12) ‖ u8 flags ‖ parent(16) ‖ u64 move_hlc ‖ move_dev(32)
 
 | Key | Value | Written by |
 |---|---|---|
-| `pack("rc", fs, svc, conn)` | connection record, CBOR: `{node: bytes(16), peer: {addr} \| {user, device}, accepted_ms, mode, window, out_window, resume, inbox?: {v: 2, ct: bytes}}` (svc.md §2, formats.md §13.3: `ct` is X-Wing's ciphertext ‖ FrodoKEM's, 16,912 B) | accept, once |
+| `pack("rc", fs, svc, conn)` | connection record, CBOR: `{node: bytes(16), peer: {addr} \| {user, device}, accepted_ms, mode, window, out_window, resume, inbox?: {v: 2, ct: bytes}}` (svc.md §2, formats.md §13.3: `ct` is X-Wing's ciphertext ‖ HQC's, 5,553 B) | accept, once |
 | `pack("rh", fs, svc, conn)` | `u64 in_head ‖ u8 flags` (1 EOF) | the node's reader |
 | `pack("rw", fs, svc, conn)` | `u64 written_to` | the node's writer |
 | `pack("ra", fs, svc, conn)` | `u64 in_acked ‖ u64 in_cleared ‖ u64 out_head ‖ u32 state_len ‖ u8 flags` (1 FIN, 2 close, 4 abort, 8 resumable, 16 unseal) | steps |
@@ -242,7 +242,7 @@ changed(12) ‖ u8 flags ‖ parent(16) ‖ u64 move_hlc ‖ move_dev(32)
 | `pack("dkd", fs)` | `versionstamp` of the last checkpoint put in the fs; watched to wake `cksub` streams |
 | `pack("dv", dev)` | `user_fp(32) ‖ cert`: a device registered by its user (api.md §15.2) |
 | `pack("dvu", user_fp, dev)` | empty: the devices a user has registered |
-| `pack("dkem", dev)` | a device's FrodoKEM public key (15,632 B, formats.md §7.2): stored when `FP` of it is the `frodo_fp` of the device's certificate (api.md §15.2) |
+| `pack("dkem", dev)` | a device's HQC public key (2,241 B, formats.md §7.2): stored when `FP` of it is the `hqc_fp` of the device's certificate (api.md §15.2) |
 | `pack("ls", fs, name)` | fenced lease: `holder(32) ‖ u64 token ‖ u64 expires_version` (api.md §16) |
 
 * **Checkpoints.** A put reads `dkh` normally, so two puts of one `seq` can't both commit. It writes `dk` and `dkh`, rings `dkd`, and deletes `pack("dk", fs, dev, seq − checkpoint_keep)`, so a device keeps its newest `checkpoint_keep`. The checkpoint's bytes and key count toward the fs quota (`pack("q", …)`, §3.1), like KV values.
