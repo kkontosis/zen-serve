@@ -235,13 +235,14 @@ Known hot spots, measured or not yet: TD-MEMORY (spec/TECH_DEBT.md).
 * **`idle_secs` and git's quiet stretches:** `upload-pack` counting and compressing objects for a large clone sends nothing for a while. The relay's timer doesn't fire while bytes wait on the handler (svc.md §2), but set `idle_secs` well above git's longest silence (600 in GIT.md's example).
 * **OpenSSH offers a key before signing with it,** and stops at a refusal. So a handler that logged only refused signed logins logged none: it logs every refusal.
 
-## 10. Keys at rest: FrodoKEM pitfalls
+## 10. Keys at rest: HQC pitfalls
 
-Device keys, device keyslots and service inboxes wrap to X-Wing and FrodoKEM-976 together (formats.md §7.6, spec/suites.md). FrodoKEM's keys and ciphertexts are about 16 KB each, which shapes these:
+Device keys, device keyslots and service inboxes wrap to X-Wing and HQC-128 together (formats.md §7.6, spec/suites.md). HQC's keys are 2,241 B and its ciphertexts 4,433 B, stored beside the ACL and the header, which shapes these:
 
-* **A device must sign in once before an admin can give it a keyslot.** Its FrodoKEM key is published at that sign-in (or at `enrollDevice`), and `addDevice` fails with `no_kem` until then. A device approved on another machine can send its key with its public key, and the approver publishes it (`putDeviceKem`), as the service worker's enrollment does.
-* **A proxy in front of zen-serve must let `header/put` through at up to 8 MiB.** A put that adds device slots carries their extras, 15,792 B each, so a rotation of an fs with many devices sends several MB. nginx's default `client_max_body_size` (1 MiB) refuses it with 413.
+* **A device must sign in once before an admin can give it a keyslot.** Its HQC key is published at that sign-in (or at `enrollDevice`), and `addDevice` fails with `no_kem` until then. A device approved on another machine can send its key with its public key, and the approver publishes it (`putDeviceKem`), as the service worker's enrollment does.
+* **A proxy in front of zen-serve must let `header/put` through at up to 2 MiB.** A put that adds device slots carries their extras, 4,433 B each, so a rotation of an fs with 200 devices sends about 0.9 MB. nginx's default `client_max_body_size` (1 MiB) refuses that with 413.
 * **The ACL and the fs header are each one stored value,** at most 100,000 B on FoundationDB (`fdb 2103: Value length exceeds limit` at commit, measured with FDB 7.3.79). The ACL fits about 13 devices with their certificates in it, so list the rest in the device registry (api.md §15.2): TD-ACL-VALUE. The header fits about 70 device slots: TD-HEADER-VALUE. The embedded backend has no such limit, so a test on it doesn't find this.
-* **Inbox keys are 16,848 B,** 33,696 hex digits in the TOML. Use `inbox_file` (svc.md §2) with the binary key. A relative path is from the server's working directory, so under systemd give an absolute one.
-* **An inbox costs the owning node a FrodoKEM encapsulation per connection** (milliseconds of CPU, run off the async workers), and a handler a decapsulation per connection it takes. A service accepting thousands of connections a second should measure this first (docs/STATS.md §5.9).
+* **Inbox keys are 3,457 B,** 6,914 hex digits in the TOML. `inbox_file` (svc.md §2) takes the binary key. A relative path is from the server's working directory, so under systemd give an absolute one.
+* **An inbox costs the owning node an encapsulation per connection** (about 0.6 ms of CPU, run off the async workers), and a handler a decapsulation per connection it takes (about 1 ms). docs/STATS.md §5.9 has the figures.
+* **HQC-128 is at NIST level 1,** below X-Wing's 3, and `hqc-kem` is a pinned pre-release (TD-HQC-RC). A future release, or FIPS 207's final text, may change the encoding: the vectors in `spec/test-vectors` then change, and while no data is deployed suite 1 changes in place.
 

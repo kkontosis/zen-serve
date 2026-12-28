@@ -600,6 +600,28 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
   * **Approved** (the user, after asking whether X-Wing had been broken: it hasn't, and it stays; HQC-128 is insurance beside it).
     * **Item 1:** the crates.io source of `hqc-kem` 0.1.0-rc.3 is the same as the clone's `hqc-kem/src` (`diff -r`), whose KATs passed. Its constant-time check is upstream's BINSEC job (`cargo checkct`), which needs an OCaml toolchain; not run here, and TD-HQC-RC says so.
     * **`spec:`:** formats.md §6, §7.1, §7.2, §7.6, §12, §12.2, §13.3; api.md §3.2, §4.4 (each extra 4,433 B, the body limit 2 MiB), §15.2; keyspace.md; labels.md; svc.md §2; suites.md (why HQC, why level 1); TECH_DEBT (`TD-HQC-RC`, and the wording of three entries). **A change from the plan:** `labels.rs` goes in the `core:` commit, not the `spec:` one, since renaming its constants breaks the build until the code follows.
+    * Committed: `spec:` a8b87ab, `core:` e6f0145, `server:` a5d7e4e, `client:` f8f4938.
+      * The rename was one scripted pass over the 75 code files naming FrodoKEM, then read over. FrodoKEM's sizes became HQC's; `frodokem.test.ts` became `hqckem.test.ts`; the inbox's field `f` became `h`. Cost comments that said "milliseconds" now give HQC's figures. The vectors were regenerated: the device public's `hqc_fp` changes every device fingerprint, so acl, signatures, integrity and blk changed too.
+      * **New:** `kem::tests::implicit_rejection`, which checks HQC's FIPS 207 behaviour (a flipped ciphertext gives another secret, deterministically, never an error).
+    * **Negative controls,** each run once and restored (the tree clean after each), each failing its tests:
+      1. the combiner without `ss_h`: `combine_binds_every_input`, `committed_vectors_match_generator`, `keyslot_vectors_open_from_files`, `svc_vectors_open_from_files`
+      2. the server not checking the kem's fp: `device_kems`
+      3. the open not checking the extra's fp: `keyslots_reject_wrong_secrets`. With `join_extra`'s check off too: the same, and `hqckem.test.ts`'s tampered extra (wasm rebuilt for it).
+      4. the inbox decapsulating with X-Wing alone: `inbox_round_trip`, `svc_vectors_open_from_files`
+    * **Checks:**
+      * fmt
+      * clippy `-D warnings`: the workspace with all features and default, zen-core `--no-default-features`, wasm32 for zen-wasm and zen-core
+      * `cargo test --workspace --features zen-server/test-utils` exit 0; zen-ublk's FUSE device tests (2) pass
+      * `scripts/build-wasm.sh`; `npm run check` (biome and the eleven `tsc -p` projects)
+      * `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3×: 366 passed, 11 skipped each time. The full suite once: 751 passed, 23 skipped.
+      * Playwright: 25 passed, 1 skipped.
+    * **Measured** (STATS §5.9): a keyslot takes 0.65 ms to make and 1.0 ms to open natively, and 1.6 and 1.8 ms in WASM (14 and 14 with FrodoKEM). An inbox encapsulation takes 0.63 ms per connection. `zen_wasm_bg.wasm` is 2.94 MB, 791 KB gzipped (2.92 MB and 785 KB with FrodoKEM). The release server is 10,433,736 B (10,431,688 with FrodoKEM).
+    * **`docs:`:**
+      * STATS §5.9 rewritten: the HQC figures, the disk-share table, and §5.9.1, the nine candidates compared
+      * STATS §1.3, §4, §4.1, §5.2
+      * CLIENT.md
+      * spec/OPS.md §10, now "HQC pitfalls"
+      * this log
 
 ## Steps (one PR each; each planned in detail before it starts)
 
