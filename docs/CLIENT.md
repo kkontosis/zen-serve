@@ -548,7 +548,7 @@ serve(db, {
 });
 ```
 
-* **The handler sees plaintext as usual.** `serve()` makes the inbox's keys once (`zw.InboxSecret.fromSeed`: FrodoKEM's key generation takes about 10 ms in WASM) and decapsulates each connection's ciphertext with them. The runtime opens each chunk at its offset, so a chunk moved, dropped or altered fails, and the connection is released with `close`. A successor handler decapsulates again from the claim's ciphertext.
+* **The handler sees plaintext as usual.** `serve()` makes the inbox's keys once (`zw.InboxSecret.fromSeed`: FrodoKEM's key generation takes about 12 ms in WASM) and decapsulates each connection's ciphertext with them. The runtime opens each chunk at its offset, so a chunk moved, dropped or altered fails, and the connection is released with `close`. A successor handler decapsulates again from the claim's ciphertext.
 * **Without the seed** a handler can't serve the service: it reports an `inbox` error through `onError` and releases each connection with `close`.
 * **`c.unseal()`** is sticky and sent once, with the step. Under `starttls()`, `c.startTls()` does it. The server stores plain chunks from the next batch it stores after the step commits; chunks sealed before that still open.
 * **What it protects:** input at rest (the keyspace, backups, exports). The server process still sees the bytes in transit, as it reads them from the socket.
