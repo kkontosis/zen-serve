@@ -264,4 +264,21 @@ mod tests {
         assert!(FrodoPublic::decode_checked(f.public(), &[0; 32]).is_err());
         assert!(FrodoPublic::decode(&f.public()[1..]).is_err());
     }
+
+    /// Each input of the combiner changes the secret: a KEM whose shared
+    /// secret were left out would add nothing (formats.md §7.6).
+    #[test]
+    fn combine_binds_every_input() {
+        let (ss_x, ss_f, ct_x, ct_f, ek_f) = ([1; 32], [2; 24], [3; 8], [4; 8], [5; 32]);
+        let base = *combine(&ss_x, &ss_f, &ct_x, &ct_f, &ek_f);
+        for other in [
+            combine(&[9; 32], &ss_f, &ct_x, &ct_f, &ek_f),
+            combine(&ss_x, &[9; 24], &ct_x, &ct_f, &ek_f),
+            combine(&ss_x, &ss_f, &[9; 8], &ct_f, &ek_f),
+            combine(&ss_x, &ss_f, &ct_x, &[9; 8], &ek_f),
+            combine(&ss_x, &ss_f, &ct_x, &ct_f, &[9; 32]),
+        ] {
+            assert_ne!(*other, base);
+        }
+    }
 }

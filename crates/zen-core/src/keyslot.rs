@@ -450,9 +450,10 @@ pub fn open(slot: &[u8], unlock: Unlock<'_>) -> Result<FsKeys> {
             }
             let ct_x = r.take(kem::XWING_CT_LEN)?;
             let extra_fp: [u8; 32] = r.array()?;
+            // Without its own extra, the slot can't open (formats.md §12.2).
             let ct_f = extra.ok_or(Error::Param)?;
             if fingerprint(ct_f) != extra_fp {
-                return Err(Error::Decrypt);
+                return Err(Error::Param);
             }
             kem::decaps(dev.kem(), dev.frodo(), ct_x, ct_f)?
         }

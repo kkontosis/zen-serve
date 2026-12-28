@@ -246,11 +246,13 @@ fn keyslots_reject_wrong_secrets() {
         keyslot::open(&compact, Unlock::Device(&dev)).err(),
         Some(Error::Param)
     );
+    // An extra that isn't the slot's (its fp differs) is refused before
+    // any decapsulation, as a missing one is.
     let mut bad = dslot.clone();
     *bad.last_mut().unwrap() ^= 1;
     assert_eq!(
         keyslot::open(&bad, Unlock::Device(&dev)).err(),
-        Some(Error::Decrypt)
+        Some(Error::Param)
     );
     let dslot2 =
         keyslot::create_device(&fs, &dev.public(), &frodo, &mut DetRng::new("d2")).unwrap();
@@ -259,7 +261,7 @@ fn keyslots_reject_wrong_secrets() {
     swapped.extend_from_slice(extra2);
     assert_eq!(
         keyslot::open(&swapped, Unlock::Device(&dev)).err(),
-        Some(Error::Decrypt)
+        Some(Error::Param)
     );
     assert!(keyslot::join_extra(&compact, extra2).is_err());
     let extra = keyslot::device_extra(&dslot).unwrap().unwrap();

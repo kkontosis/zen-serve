@@ -317,7 +317,13 @@ export class Fs {
     const device = how && 'device' in how ? how.device.fingerprint : undefined;
     const stored = await this.header({ ...opts, ...(device ? { device } : {}) });
     if (!stored) throw new ZenError(404, 'not_found', `fs ${this.id} has no header`);
-    const keys = openHeader(stored.header, how ?? this.fromSession());
+    let keys: FsKeys | undefined;
+    try {
+      keys = openHeader(stored.header, how ?? this.fromSession());
+    } catch (e) {
+      stored.header.free();
+      throw e;
+    }
     if (!keys) {
       stored.header.free();
       throw new ZenError(0, 'decrypt', 'no keyslot opens with this secret');
@@ -366,7 +372,17 @@ export function openHeader(h: FsHeader, how: Unlock): FsKeys | undefined {
   if ('device' in how) {
     const fp = how.device.fingerprint;
     const mine = slotsOf(h, SlotType.device).filter((s) => equal(zw.deviceSlotRecipient(s), fp));
-    return tryEach(mine, (s) => zw.openDeviceSlot(s, how.device));
+    const full = mine.filter((s) => zw.deviceSlotHasExtra(s));
+    if (mine.length && !full.length) {
+      // The server keeps each slot's FrodoKEM ciphertext beside the header
+      // (formats.md §12.2): it withheld or altered this device's.
+      throw new ZenError(
+        0,
+        'no_extra',
+        "no keyslot extra of this device came with the header (withheld or altered): its slot can't open",
+      );
+    }
+    return tryEach(full, (s) => zw.openDeviceSlot(s, how.device));
   }
   if ('prfOutput' in how) {
     const id = how.credentialId;

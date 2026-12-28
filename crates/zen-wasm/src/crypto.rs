@@ -1102,6 +1102,13 @@ pub fn device_slot_recipient(slot: &[u8]) -> R<Vec<u8>> {
     Ok(keyslot::device_recipient(slot).map_err(core_err)?.to_vec())
 }
 
+/// Whether a type-3 slot holds its extra, its FrodoKEM ciphertext
+/// (formats.md §12.2): only then can it open.
+#[wasm_bindgen(js_name = deviceSlotHasExtra)]
+pub fn device_slot_has_extra(slot: &[u8]) -> R<bool> {
+    Ok(keyslot::device_extra(slot).map_err(core_err)?.is_some())
+}
+
 /// Open a passphrase slot.
 #[wasm_bindgen(js_name = openPassphraseSlot)]
 pub fn open_passphrase_slot(slot: &[u8], passphrase: &[u8]) -> R<FsKeys> {
