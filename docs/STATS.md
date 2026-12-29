@@ -51,7 +51,7 @@ Small files are dominated by the ~650 B per-file metadata; large files cost almo
   * An inline version-2 file still tops out at about 175 MiB: 32 B per chunk within `max_value_bytes` = 90,000.
 * **Page costs.** A page is one value of `4 + 16n` bytes (fixed) or `4 + 20n` (CDC), plus one reference-count add per chunk when first uploaded. A version that appends to or edits a file takes over every page it doesn't touch (§2).
 * A commit carries at most `max_commit_bytes` = 8 MB, so a large file is uploaded over several commits (spec/fs.md §4.1).
-* **The ACL and an fs header are each one stored value,** at most 100,000 B on FoundationDB (measured with FDB 7.3.79: 100,000 B commits, 100,001 B is refused at commit). So the ACL holds about **13 devices** with their certificates in it (6,651 B each with the identities), and a header about **70 device slots** (1,316 B each; their FrodoKEM extras are stored beside it). TD-ACL-VALUE, TD-HEADER-VALUE.
+* **The ACL and an fs header are each one stored value,** at most 100,000 B on FoundationDB (measured with FDB 7.3.79: 100,000 B commits, 100,001 B is refused at commit). So the ACL holds about **12 devices** with their certificates in it (6,651 B each, with members' identities of 2,018 B and an 11,231 B trust-root signature per version), and a header about **70 device slots** (1,316 B each; their FrodoKEM extras are stored beside it), about **64** once signed. TD-ACL-VALUE, TD-HEADER-VALUE.
 
 ## 2. Do updates explode the disk?
 
@@ -96,7 +96,7 @@ All of it is done by the **sweeper**, every `sweep_interval_secs` (60 s), on eve
 
 | Build | Size |
 |---|---|
-| default (ring TLS provider) | **8.1 MB** (10.43 MB at milestone 10 step 10.7, of which FrodoKEM is +114 KB over 10.32 MB just before it) |
+| default (ring TLS provider) | **8.1 MB** (10.46 MB at milestone 10 step 10.8, of which SLH-DSA is +25 KB over 10.43 MB at step 10.7; FrodoKEM was +114 KB over 10.32 MB just before that) |
 | pure Rust (`--no-default-features`) | 7.7 MB |
 | pure Rust, no C at all (`--no-default-features --features pure`) | 7.7 MB |
 | FoundationDB (`--features fdb`, ring) | 8.5 MB |
@@ -118,7 +118,7 @@ Of that, `fdbserver` is 99 MB, `libfdb_c.so` 24 MB and `fdbcli` 27 MB; the backu
 
 | Artifact | Size |
 |---|---|
-| `zen_wasm_bg.wasm` (release, LTO, no wasm-opt) | **2.92 MB**, 785 KB gzipped at milestone 10 step 10.7, with FrodoKEM-976 (2.86 MB and 763 KB just before it; 2.42 MB and 645 KB at milestone 5.5 step 8, 2.14 MB at milestone 5, 1.86 MB at milestone 4; the growth is zen-db's keyed primitives, CRDT rows and paged files, then the svc seals and request codecs) |
+| `zen_wasm_bg.wasm` (release, LTO, no wasm-opt) | **2.94 MB**, 793 KB gzipped at milestone 10 step 10.8, with SLH-DSA-SHAKE-128s (2.92 MB and 785 KB at step 10.7, with FrodoKEM-976; 2.86 MB and 763 KB just before it; 2.42 MB and 645 KB at milestone 5.5 step 8, 2.14 MB at milestone 5, 1.86 MB at milestone 4; the growth is zen-db's keyed primitives, CRDT rows and paged files, then the svc seals and request codecs) |
 | WASM JS glue and declarations | 311 KB and 109 KB |
 | `zen_svc_wasm_bg.wasm` (`@zen/svc-wasm`, the TLS and SSH engines: rustls, the RustCrypto provider and zen-svc's SSH; release, no wasm-opt), loaded only by services that use `tls()` or `ssh()` | **1.36 MB**, 503 KB gzipped at milestone 10 step 10.1, with sntrup761 and ML-DSA-44 (1.23 MB and 465 KB at milestone 5.5 step 10; 1.05 MB and 403 KB with the TLS engine alone, step 8); glue 46 KB, declarations 16 KB |
 | `@zen/client` npm package (compiled TS) | 112 KB packed, 475 KB unpacked |
@@ -157,7 +157,8 @@ Of that, `fdbserver` is 99 MB, `libfdb_c.so` 24 MB and `fdbcli` 27 MB; the backu
 | Argon2id 256 MiB, t=3 (browser recommendation) | ~1.0 s |
 | Argon2id 1 GiB, t=4 (native recommendation) | ~8.2 s: WASM runs it on one thread, so native clients should use native code for it |
 | Hybrid signature (Ed25519 + ML-DSA-65): sign / verify / key from seed | 2.6 / 0.7 / 0.9 ms |
-| Device keyslot (X-Wing and FrodoKEM-976 encapsulation, formats.md §7.6) | 14 ms to make, 14 ms to open (0.75 ms with X-Wing alone, before step 10.7); §5.9 |
+| Trust-root signature (+ SLH-DSA-SHAKE-128s, ACL versions and signed headers): sign / verify / a user identity's SLH-DSA key, once per identity | 0.77–1.03 s / 1.3–1.7 ms / 100–135 ms; §5.10 |
+| Device keyslot (X-Wing and FrodoKEM-976 encapsulation, formats.md §7.6) | 9–13 ms to make or open with keccak 0.2.4 (step 10.8; 14 ms with 0.2.2 at step 10.7, 0.75 ms with X-Wing alone before it); §5.9 |
 | Sealing a 64 KiB chunk (XChaCha20-Poly1305) | 0.47 ms, ~140 MB/s |
 | Tree state (fs.md §9.1) of 100,000 nodes, built from scratch (a replica's first check after opening) | ~0.5–0.6 s to set the leaves, then 60–130 ms for the first `root()` |
 | Tree state, one node changed then `root()` | ~55–95 µs; 1,000 changes then one `root()`: ~10 ms + 7 ms |
@@ -397,7 +398,7 @@ Milestone 10 step 10.7 added FrodoKEM-976-SHAKE beside X-Wing for device keys, d
 | The owning node's inbox encapsulation, once per accepted connection | 5.1 ms, off the async workers | |
 | A handler's decapsulation, once per connection it takes | 5.1 ms | 14 ms |
 
-FrodoKEM is most of each figure: X-Wing alone was 0.75 ms per keyslot in WASM (§5.2). The spike's probe module ran FrodoKEM at 7.6 ms (keygen) and 9–11 ms (encaps, decaps) in WASM: zen-wasm's build is slower than the probe's.
+FrodoKEM is most of each figure: X-Wing alone was 0.75 ms per keyslot in WASM (§5.2). The spike's probe module ran FrodoKEM at 7.6 ms (keygen) and 9–11 ms (encaps, decaps) in WASM: zen-wasm's build was slower than the probe's. Step 10.8 found why: zen-wasm's lock had keccak 0.2.2, the probe 0.2.4 (§5.10). With 0.2.4, a keyslot takes 9–13 ms to make or open in WASM, and a device's keys 7–9 ms.
 
 | Size | Bytes |
 |---|---|
@@ -447,6 +448,32 @@ Before step 10.7 merged, nine candidates for the second KEM were measured, each 
 * **HQC-128 cost least on every row but code size,** and was used for a while (zen-wasm: 1.6 ms to make a keyslot, 1.8 ms to open one). **FrodoKEM-976 was kept** for its security: level 3 like X-Wing, plain LWE, and a finished standard, where HQC-128 is level 1, a draft (FIPS 207) and a pre-release crate (spec/suites.md). Its costs are per device, per slot and per inbox connection, never per byte of data.
 * **FrodoKEM's AES variants** were about 2× faster natively, and 1.4× slower in WASM, which has no AES instructions.
 * **Classic McEliece's** 261 KB key doesn't fit one stored value, and making one took 252 ms in WASM.
+
+### 5.10 Trust roots with SLH-DSA (measured)
+
+Milestone 10 step 10.8 added a third signature half, SLH-DSA-SHAKE-128s (FIPS 205), to the trust roots: ACL versions and signed fs headers (formats.md §7.3, spec/suites.md). Only user identities have the key. Measured on this 4-core 2.3 GHz Xeon (a shared VM: figures vary by about 30% from run to run), with a 4,000-byte message: natively with a release build of zen-core (LTO), and in Node 22 through `zen_wasm_bg.wasm`, three runs each.
+
+| Operation | Native | WASM (Node) |
+|---|---|---|
+| A user identity's public identity, with its SLH-DSA key (once per identity: the key's tree of hashes) | 74–114 ms | 100–135 ms |
+| A device's signing identity (no SLH-DSA key) | 0.05 ms | |
+| Signing a trust root (all three halves) | 0.56–0.86 s | 0.77–1.03 s |
+| Verifying a trust root | 0.64–0.97 ms | 1.3–1.7 ms, with decoding the identity |
+| For comparison, the hybrid signature: sign / verify | 0.4–1.1 / 0.09–0.12 ms | 1.6–4.5 / 0.5–0.7 ms |
+
+| Size | Bytes |
+|---|---|
+| A user's public identity (+ SLH-DSA's `PK.seed ‖ PK.root`) | 2,018 (+32) |
+| A device's signing identity, and so its public key and certificate | unchanged: 1,986, 3,234, 6,651 |
+| A trust-root signature (hybrid ‖ SLH-DSA) | 11,231 (+7,856) |
+| An ACL version, and a signed fs header | +7,856 each, plus 32 per member in the ACL |
+
+* **Per admin change** (an ACL update, a header edit, a rotation, a new keyslot in a signed header), the admin's machine spends about 1 s of one core in the browser, 0.6–0.9 s natively, and sends and stores 7.9 KB more.
+* **Per verification**, about 1 ms more. A client that verifies a long ACL chain from the start spends about 1.5 ms per version in WASM (1,000 versions: about 1.5 s); a client with integrity pins the head and verifies only new versions. The server verifies each version it accepts, natively.
+* **Per user identity**, 74–135 ms once per process to make its SLH-DSA key, when first needed. A password sign-in derives a user identity, but signs only its session (two halves), so it doesn't make the key; a password registration does (its public identity).
+* **The spike's estimates for SP 800-230's level-1 SHAKE set** (SLH-DSA-SHAKE-128-24, 3,856-byte signatures): about 6 minutes for a key and 7.6 for a signature natively, 8 and 10 in WASM, from its hash counts (one tree of 2^22 leaves; FORS trees of 2^24 leaves). So it wasn't used (spec/suites.md).
+* **The SHAKE implementation matters in WASM.** With keccak 0.2.2 (the lock until this step), zen-wasm took 190–270 ms for the key and 1.5–2.1 s per signature; with 0.2.4, the figures above. Natively 0.2.4 was 20–30% faster. FrodoKEM's keyslots gained too (§5.9).
+* `zen_wasm_bg.wasm` grew by about 20 KB, 8 KB gzipped (§4.1); the release server by 25 KB (§4).
 
 ## 6. Integrity: what it costs
 
