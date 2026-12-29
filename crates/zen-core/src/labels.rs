@@ -242,6 +242,10 @@ pub const ALL: &[&str] = &[
     SIG_APP_BUNDLE,
 ];
 
+/// The trust roots: purposes signed with the trust-root signature, whose
+/// third half is SLH-DSA-SHAKE-128s (spec/formats.md §7.3).
+pub const TRUST_ROOTS: &[&str] = &[SIG_ACL, SIG_FS_HEADER];
+
 /// Signature purposes accepted by [`crate::sig`].
 pub const SIG_PURPOSES: &[&str] = &[
     SIG_DEVICE_CERT,

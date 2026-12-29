@@ -409,6 +409,128 @@ fn hybrid_signature_requires_both_halves() {
 }
 
 #[test]
+fn trust_root_signature_needs_three_halves() {
+    let (user, _) = SigningIdentity::generate(&mut DetRng::new("u")).unwrap();
+    let public = user.public();
+    for purpose in labels::TRUST_ROOTS {
+        let sig = user.sign(purpose, b"m").unwrap();
+        assert_eq!(sig.len(), sig::TRUST_ROOT_SIGNATURE_LEN);
+        assert_eq!(sig.len(), 11_231);
+        public.verify(purpose, b"m", &sig).unwrap();
+        // Each half broken in turn: Ed25519, ML-DSA, SLH-DSA (its randomizer,
+        // then deep in its hypertree signature).
+        for idx in [
+            2 + 10,
+            2 + sig::ED25519_SIG_LEN + 100,
+            sig::SIGNATURE_LEN + 3,
+            sig.len() - 5,
+        ] {
+            let mut bad = sig.clone();
+            bad[idx] ^= 1;
+            assert_eq!(
+                public.verify(purpose, b"m", &bad).err(),
+                Some(Error::Signature),
+                "{purpose} byte {idx}"
+            );
+        }
+        // The SLH half missing (a two-half signature), or cut short.
+        assert_eq!(
+            public
+                .verify(purpose, b"m", &sig[..sig::SIGNATURE_LEN])
+                .err(),
+            Some(Error::Signature)
+        );
+        assert!(public.verify(purpose, b"m", &sig[..sig.len() - 1]).is_err());
+        // Another message.
+        assert!(public.verify(purpose, b"n", &sig).is_err());
+    }
+    // A two-half signature of a trust root's message, made as for any other
+    // purpose, is refused; and a three-half one for another purpose too.
+    let acl = user.sign(labels::SIG_ACL, b"m").unwrap();
+    let commit = user.sign(labels::SIG_COMMIT, b"m").unwrap();
+    let mut three = commit.clone();
+    three.extend_from_slice(&acl[sig::SIGNATURE_LEN..]);
+    assert_eq!(
+        public.verify(labels::SIG_COMMIT, b"m", &three).err(),
+        Some(Error::Signature)
+    );
+    assert_eq!(commit.len(), sig::SIGNATURE_LEN);
+    // The signer of a trust root must be a user identity.
+    let dev = vectors::fixture_device();
+    assert!(!dev.signing().is_user());
+    assert_eq!(
+        dev.signing().sign(labels::SIG_ACL, b"m").err(),
+        Some(Error::Param)
+    );
+    dev.signing()
+        .public()
+        .verify(
+            labels::SIG_COMMIT,
+            b"m",
+            &dev.signing().sign(labels::SIG_COMMIT, b"m").unwrap(),
+        )
+        .unwrap();
+    // A device-form identity never verifies a trust root, even with the
+    // user's first two halves (same seed: same Ed25519 and ML-DSA keys).
+    let seed = [7u8; 32];
+    let as_user = SigningIdentity::from_seed(&seed);
+    let as_device = SigningIdentity::device_from_seed(&seed);
+    let sig = as_user.sign(labels::SIG_ACL, b"m").unwrap();
+    assert_eq!(
+        as_device.public().verify(labels::SIG_ACL, b"m", &sig).err(),
+        Some(Error::Signature)
+    );
+    as_user
+        .public()
+        .verify(labels::SIG_ACL, b"m", &sig)
+        .unwrap();
+}
+
+#[test]
+fn user_and_device_identities_encode_apart() {
+    let (user, _) = SigningIdentity::generate(&mut DetRng::new("u")).unwrap();
+    let t = std::time::Instant::now();
+    let public = user.public();
+    let first = t.elapsed();
+    let t = std::time::Instant::now();
+    assert_eq!(user.public(), public);
+    let second = t.elapsed();
+    // The SLH-DSA key's tree is built once per identity.
+    assert!(second * 20 < first, "{first:?} then {second:?}");
+    let u = public.encode();
+    assert_eq!(u.len(), sig::USER_IDENTITY_LEN);
+    assert_eq!(u.len(), 2018);
+    assert!(public.is_user());
+    assert_eq!(sig::PublicIdentity::decode(&u).unwrap(), public);
+    assert_eq!(sig::PublicIdentity::decode_user(&u).unwrap(), public);
+    let dev = vectors::fixture_device().signing().public();
+    let d = dev.encode();
+    assert_eq!(d.len(), sig::PUBLIC_IDENTITY_LEN);
+    assert_eq!(d.len(), 1986);
+    assert!(!dev.is_user());
+    assert_eq!(sig::PublicIdentity::decode(&d).unwrap(), dev);
+    assert_eq!(
+        sig::PublicIdentity::decode_user(&d).err(),
+        Some(Error::Format)
+    );
+    for n in [d.len() - 1, d.len() + 1, u.len() - 1, u.len() + 1] {
+        let mut b = u.clone();
+        b.resize(n, 0);
+        assert!(sig::PublicIdentity::decode(&b).is_err(), "{n}");
+    }
+    // A device certificate needs a user identity on both sides.
+    let devsec = vectors::fixture_device();
+    let other = sig::DeviceSecret::from_seed(&[3; 32]);
+    assert_eq!(
+        sig::issue_device_cert(other.signing(), &devsec.public(), 5).err(),
+        Some(Error::Param)
+    );
+    let cert = sig::issue_device_cert(&user, &devsec.public(), 5).unwrap();
+    let seed_dev = SigningIdentity::device_from_seed(&[9; 32]);
+    assert!(sig::verify_device_cert(&seed_dev.public(), &cert).is_err());
+}
+
+#[test]
 fn public_keys_round_trip() {
     let dev = vectors::fixture_device();
     let p = dev.public();
