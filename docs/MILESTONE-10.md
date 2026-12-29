@@ -723,6 +723,27 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
   * **Measured** (STATS §5.10; a shared VM, about 30% noise): natively a user identity's key 74–114 ms, a trust-root signature 0.56–0.86 s, verifying 0.64–0.97 ms; in WASM 100–135 ms, 0.77–1.03 s, 1.3–1.7 ms. `zen_wasm_bg.wasm` 2,943,583 B, 792,817 gzipped.
   * **Checks:** fmt; clippy `-D warnings` (the workspace with all features and default, zen-core `--no-default-features`, wasm32 for zen-wasm and zen-core); `cargo test --workspace --features zen-server/test-utils` exit 0 (after the keccak bump too); zen-ublk's FUSE device tests (2); `scripts/build-wasm.sh`; `npm run check`; `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3× (366 passed, 11 skipped each time); the full suite once (751 passed, 23 skipped); Playwright (25 passed, 1 skipped). The release server is 10,457,048 B (+25 KB).
   * **`docs:`:** STATS §5.10 (new), §1.3, §4, §4.1, §5.2 and §5.9 (keccak); CLIENT.md (ACL updates and signed headers); spec/OPS.md §11 (new, SLH-DSA pitfalls) and §10's limits; this log. Next: push, and confirm CI green on both runs.
+  * Pushed through f368981; PR #92's title and description cover the step. **CI green on both runs of f368981** (`client`, `devices`, `fdb`, `pure-rust`, `rust`; the benches and `openssh-pq` skipped). **Step 10.8 is done;** PR #92 waits on review and merge. This line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * **Next, on the user's word:** once PR #92 is merged, restart from main by fast-forward, and plan step 10.9 (the benches and the outcome).
+  * **The 02:26 check-in** (trig_017uZ4ouj7ExqG8NFRAWvNSd) found nothing new: PR #92 is open, its head is f368981, it is mergeable (clean), and it has no reviews or comments. Plan mode was on, so no further check-in was set.
+  * **Once plan mode ends:** if PR #92 is still open, set the next check-in about 4 h on (the second of at most 3 empty ones in a row).
+  * **On approval of this plan:** nothing is implemented. Step 10.9 is planned in detail here only on the user's word, after PR #92 merges (restart from main by fast-forward, copying this file to `docs/MILESTONE-10.md`).
+  * A second check-in was set for 11:55 UTC (trig_0181oFDUZa494fNr8Ty8XYgG).
+* **Step 10.9** (benches, docs/GIT.md, the outcome):
+  * **The user said "plan"** (after compacting, 2026-12-29). PR #92 is still open (f368981, green, clean), so this is planned on its branch, in plan mode. Planned in detail below ("Step 10.9 in detail").
+  * **On approval of this plan:**
+    1. Wait for the user's merge of PR #92. Then restart from main by fast-forward, and cancel any pending check-in for #92.
+    2. Copy this file to `docs/MILESTONE-10.md`, commit `docs: step 10.9 plan`, push, open a new PR, and subscribe.
+    3. Stop there: the bench and the docs start on the user's next "go".
+  * **Approved** (the user). PR #92 was still open then, so item 1 waits on its merge. The PR's subscription and the 11:55 check-in stay on.
+  * **The user said "Merged PR 92",** but GitHub still showed it open and unmerged, and `main` still at 3f48957, including 20 s later. I asked the user to check it; nothing was changed.
+  * **The 11:55 check-in** (trig_0181oFDUZa494fNr8Ty8XYgG) found the same: PR #92 open, head f368981, mergeable (clean), no reviews or comments, `main` at 3f48957. Plan mode was on, so no further check-in was set.
+  * **Once plan mode ends:**
+    1. Re-check PR #92.
+    2. If it is merged, do this step's "On approval" items 1–3.
+    3. If it is still open, tell the user once that the merge hasn't reached GitHub. Set the third and last check-in about 4 h on; if that one finds nothing new too, stop and say so once.
+  * The third check-in was set for 03:02 UTC, then cancelled: **PR #92 merged** (the user, 2026-12-29 23:02 UTC, d35fbed). **Step 10.8 is done.** The PR's subscription ended with the merge.
+  * Restarted from main by fast-forward (d35fbed); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since f368981; the plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the bench (item 1 of "Step 10.9 in detail"), then CI's job and the docs.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -2069,6 +2090,103 @@ As the log says: SHAKE-128s, user identities only (`XOF48`), the trust-root sign
 * Only user identities carry the SLH key; devices don't.
 * No version caps (2^64 signatures per key).
 * The SLH key and the public identity are cached per identity, not stored.
+
+## Step 10.9 in detail: benches, docs/GIT.md, the outcome
+
+The last step of the milestone. It adds no feature. It measures the three ways in against plain git on a release server, finishes the guide, and closes the milestone. As in 9.5, a fault a bench finds is logged, and the user chooses whether to fix it here or record it as debt.
+
+**Survey (read-only, this session):**
+* **What is measured so far** (STATS §5.8). Every figure is from the **debug** server, each from a different test and repo:
+  * the helper: `git.test.ts`'s `memory` test, with this repo's history through `ZEN_GIT_BENCH_REPO`
+  * the local server: `serve.test.ts`'s `memory` test, the same repo
+  * the relay: `relay.test.ts`'s `memory` test, a 6 MB synthetic repo
+  * the worker: `repack.test.ts`, with `ZEN_GIT_BENCH_PUSHES`
+
+  No fetch of an incremental push is measured. No repo larger than 6 MB is measured. Nothing runs on CI's runner.
+* **The pieces to reuse:**
+  * `GitWorld` (`packages/git/test/world.ts`)
+  * the helper and hook RSS preload behind `rssLog` (git.test.ts)
+  * `VmHWM` with `clear_refs` for long-running processes (serve.test.ts, relay.test.ts)
+  * `benchkit.ts`'s `peakRss`, `resetPeak`, `du` and `quantile` (packages/client/test)
+  * the release server through `ZEN_SERVE_BIN` (`packages/client/src/testing/server.ts:121`)
+* **CI's `files-bench` job** runs by hand only, with the release server and `ZEN_BENCH=1`. Its checkout is shallow, so this repo's history needs `fetch-depth: 0` there.
+* **Docs still pending:**
+  * GIT.md has no overview comparing the three ways and what each trusts. Each way's own section has its trust note.
+  * DESIGN-3 §6 item 10 and the README still say "in progress".
+  * MILESTONE-10.md has no Outcome.
+  * TD-GIT-SCOPE and TD-GIT-REF-POLICY (spec/TECH_DEBT.md:543, :550) need a final read.
+
+### 1. `test(git):` the bench, `packages/git/test/bench.test.ts`
+
+* **Opt-in:** skipped unless `ZEN_BENCH=1`, as the other benches. It runs with `ZEN_SERVE_BIN` (the release server). The debug server is allowed and stated in the output.
+* **Two repos:**
+  * **This repository's history:** `ZEN_GIT_BENCH_REPO`, by default the checkout itself when it isn't shallow. It is skipped with a message when it is shallow.
+  * **A large synthetic repo, built deterministically from a seed:**
+    * 2,000 commits over 2,000 files, with source-like text that deltas the way code does
+    * plus 20 binary files of 4 MiB from `keystream`, which don't delta
+    * about 100 MB packed; `ZEN_GIT_BENCH_MB` scales it
+    * built once per run into the temp dir, with its disk checked by `checkDisk`
+* **The paths, each against the same repo, each run 3× (median and range):**
+
+  | Path | Push (a new repo) | Clone (an empty cache or directory) | Fetch (10 new commits) |
+  |---|---|---|---|
+  | **Baseline:** plain git to a local bare repo (`file://`) | ✓ | ✓ | ✓ |
+  | **`git-remote-zen`** | ✓ | ✓ (another member, empty cache) | ✓ |
+  | **`zen-git serve`** over SSH | ✓ | ✓ | ✓ |
+  | **`zen-git serve`** over HTTP | ✓ | ✓ | ✓ |
+  | **`zen-git relay`** (one handler, `window = 1048576`) | ✓ | ✓ | ✓ |
+
+* **Memory** (peak RSS for each operation):
+  * the helper and the hook, through the preload
+  * the local server and the handler, through `VmHWM`
+  * zen-serve itself, through `VmHWM`
+* **Disk:** the bytes the server stores per repo (its store dir, through `du`, before and after), and the mirror's size, against the plain bare repo's.
+* **What it asserts:** correctness only (`fsck --strict` and the refs of each clone), never a time.
+* **Its output:** one JSON line per measurement, parsed into STATS's tables by hand.
+
+### 2. CI: `files-bench` runs it
+
+* The job's checkout gets `fetch-depth: 0`, and `openssh-client` is installed for the SSH and relay rows.
+* The step runs `ZEN_BENCH=1 npx vitest run packages/git/test/bench.test.ts` after the other benches.
+* One dispatch run, with its figures in STATS beside the local ones.
+
+### 3. `docs:` the guide and the outcome
+
+* **docs/GIT.md:**
+  * **A new opening section: "Which way in".** A table of the three ways: who uses it, what they install, what it trusts (where plaintext exists: the member's machine, the laptop's mirror, the handler machine), what the server sees, and the protocols.
+  * Then the post-quantum status of each way: TLS's `X25519MLKEM768` to the server, the SSH key exchanges by OpenSSH version, hybrid host and user keys, and the trust roots' SLH-DSA.
+  * §8, costs: the release figures from the bench, replacing the debug ones, with a pointer to STATS.
+  * §9 and §10: anything new the bench turns up.
+* **STATS §5.8:**
+  * a new opening table: the three ways against plain git, on both repos, release server, here and on CI's runner
+  * the earlier debug-server tables stay, labelled as such
+* **The other docs:**
+  * spec/OPS.md §9: pitfalls the bench finds, if any
+  * CLIENT.md: a link to GIT.md
+  * TECH_DEBT: TD-GIT-SCOPE and TD-GIT-REF-POLICY read against the code and updated. TD-MEMORY gets the helper's and the servers' figures.
+  * README: "Milestone 10: done", with links to the outcome, GIT.md and STATS §5.8
+  * DESIGN-3 §6 item 10: "Done"
+  * docs/MILESTONE-10.md: the **Outcome**, as milestone 9's:
+    * what was built, step by step (10.1–10.9)
+    * the differences from the plan: model (b), the repack stall and its fix, the HQC switch and its revert, SHAKE-128s over SP 800-230, the keccak bump
+    * the tests and the negative controls
+    * the measurements
+    * what stays open: TD-GIT-*, TD-ACL-VALUE, TD-HEADER-VALUE, the kanban race and the port-race patch
+  * and this log
+
+### Verification
+
+* `npm run check`.
+* The bench twice here with the release server (`cargo build --release -p zen-server`), and once with `ZEN_BENCH` unset (skipped).
+* **Negative control:** a clone that drops a ref (one `update-ref -d` on the clone before the check) must fail the bench's ref check.
+* The new and changed docs' links resolve (a grep for each anchor named).
+* CI green on both runs; the `files-bench` dispatch run green, its figures logged.
+
+**Defaults chosen (overridable):**
+* **One bench file, opt-in,** run by `files-bench` by hand. It isn't a gate.
+* **About 100 MB for the synthetic repo,** here and on CI.
+* **Plain `file://` git as the baseline,** not a stock sshd or `git daemon`.
+* **A fault found by the bench** is the user's choice: fixed here, or recorded as debt.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
