@@ -1813,3 +1813,43 @@ async fn commits_past_the_buffer_budget_wait() {
         .unwrap();
     assert_eq!(s, 400, "B is answered once A is gone");
 }
+
+/// An ACL version is a trust root (formats.md §7.3): its signature has a
+/// third, SLH-DSA half, and its members are user identities.
+#[tokio::test(flavor = "multi_thread")]
+async fn acl_versions_need_the_trust_root_signature() {
+    let h = Harness::start().await;
+    let admin = User::new(1);
+    let bob = User::new(2);
+    let doc1 = h.claim(&admin, &[]).await;
+    let doc = acl_doc(2, Some(&doc1), &[&admin], &[&admin, &bob], vec![], vec![]);
+    let doc_bytes = to_cbor(&doc);
+    let sig = admin
+        .id
+        .sign(zen_core::labels::SIG_ACL, &doc_bytes)
+        .unwrap();
+    let mut flipped = sig.clone();
+    let n = flipped.len();
+    flipped[n - 100] ^= 1;
+    for bad in [sig[..zen_core::sig::SIGNATURE_LEN].to_vec(), flipped] {
+        let signed = to_cbor(&acl::SignedAcl {
+            doc: doc_bytes.clone(),
+            sig: bad,
+            signer: admin.fp(),
+        });
+        assert_eq!(
+            code(h.put_acl(signed, None).await),
+            (403, "forbidden".into())
+        );
+    }
+    // A member in the device form (no SLH-DSA key) is refused.
+    let mut device_form = doc.clone();
+    device_form.members[1]
+        .identity
+        .truncate(zen_core::sig::PUBLIC_IDENTITY_LEN);
+    let (signed, _) = sign_doc(&admin, &device_form);
+    assert_eq!(code(h.put_acl(signed, None).await).0, 400);
+    // The three halves: accepted.
+    let (signed, _) = sign_doc(&admin, &doc);
+    assert_eq!(h.put_acl(signed, None).await.unwrap().version, 2);
+}

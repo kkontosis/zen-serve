@@ -126,7 +126,7 @@ pub async fn session(
     let verified = lookup(&st, &h).await?.filter(|(user, _, rec)| {
         rec.identity
             .as_deref()
-            .and_then(|i| PublicIdentity::decode(i).ok())
+            .and_then(|i| PublicIdentity::decode_user(i).ok())
             .is_some_and(|p| pwkey::verify_session(&p, &challenge, &req.origin, &req.sig).is_ok())
             && acl.members.contains_key(user)
     });
@@ -162,7 +162,7 @@ pub async fn set(
         p_cost: req.p_cost,
     };
     check_params(params).map_err(bad_request)?;
-    PublicIdentity::decode(&req.identity).map_err(|_| bad_request("bad public identity"))?;
+    PublicIdentity::decode_user(&req.identity).map_err(|_| bad_request("bad public identity"))?;
     let user = caller.user;
     let id = cred::new_id();
     let rec = CredRecord {

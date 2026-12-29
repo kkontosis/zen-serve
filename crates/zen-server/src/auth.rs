@@ -396,7 +396,7 @@ pub async fn session(
     st.require_method(AuthMethod::DeviceKey)?;
     let challenge = check_challenge(&st, &req.challenge)?;
     let origin = SignedOrigin::new(&headers, &req.origin)?;
-    let user = PublicIdentity::decode(&req.user).map_err(|_| unauthorized("bad identity"))?;
+    let user = PublicIdentity::decode_user(&req.user).map_err(|_| unauthorized("bad identity"))?;
     let user_fp = user.fingerprint();
     let acl = st.acl();
     let member = acl

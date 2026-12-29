@@ -685,13 +685,18 @@ async fn signed_header_chain() {
     let mut flipped = sign(&w.d, 1, 2, s1.hash());
     let n = flipped.len();
     flipped[n - 1] ^= 1;
+    // Without its SLH-DSA half: a hybrid signature where a trust-root one is
+    // due (formats.md §7.3).
+    let mut two_halves = sign(&w.a, 1, 2, s1.hash());
+    two_halves.truncate(two_halves.len() - zen_core::sig::SLH_DSA_SIG_LEN);
     for bad in [
         hdr(1, b"plain again"),      // unsigned after signed
         sign(&w.a, 1, 3, s1.hash()), // a version skip
         sign(&w.a, 1, 2, [1; 32]),   // a wrong prev
         sign(&w.a, 2, 2, s1.hash()), // another fs
         sign(&w.b, 1, 2, s1.hash()), // a member who isn't an admin
-        flipped,                     // a bad signature
+        flipped,                     // a bad signature (its SLH-DSA half)
+        two_halves,                  // no SLH-DSA half
     ] {
         assert_eq!(
             code(header_put(h, t, &bad, Some(v1.clone())).await),
