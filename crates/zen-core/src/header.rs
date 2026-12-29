@@ -417,7 +417,7 @@ impl SignedHeader {
             header: r.lp()?.to_vec(),
             sig: r.rest().to_vec(),
         };
-        if h.sig.len() != crate::sig::SIGNATURE_LEN {
+        if h.sig.len() != crate::sig::TRUST_ROOT_SIGNATURE_LEN {
             return Err(Error::Format);
         }
         h.check()?;
@@ -629,6 +629,10 @@ mod signed_tests {
         let v1 = SignedHeader::sign(&admin, 7, 1, [0; 32], plain.clone()).unwrap();
         let v1b = v1.encode();
         assert_eq!(SignedHeader::decode(&v1b).unwrap(), v1);
+        // A signed header is a trust root: decode refuses a signature without
+        // its SLH-DSA half, before any signature check.
+        let short = &v1b[..v1b.len() - crate::sig::SLH_DSA_SIG_LEN];
+        assert_eq!(SignedHeader::decode(short).err(), Some(Error::Format));
         assert!(is_signed(&v1b) && !is_signed(&plain));
         // Unsigned → unsigned, unsigned → v1, absent → v1.
         validate_header_successor(7, Some(&plain), &plain, lookup).unwrap();
@@ -661,7 +665,7 @@ mod signed_tests {
         assert!(SignedHeader::sign(&admin, 8, 1, [0; 32], plain.clone()).is_err());
         // A flipped byte of the header breaks the signature.
         let mut flipped = v1b.clone();
-        let at = flipped.len() - crate::sig::SIGNATURE_LEN - 1;
+        let at = flipped.len() - crate::sig::TRUST_ROOT_SIGNATURE_LEN - 1;
         flipped[at] ^= 1;
         assert!(validate_header_successor(7, None, &flipped, lookup).is_err());
     }

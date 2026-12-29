@@ -119,7 +119,7 @@ impl AclState {
         };
         let mut members = HashMap::new();
         for m in &doc.members {
-            let identity = PublicIdentity::decode(&m.identity)
+            let identity = PublicIdentity::decode_user(&m.identity)
                 .map_err(|_| bad_request("bad member identity"))?;
             let user = identity.fingerprint();
             let mut devices = HashSet::new();
@@ -269,7 +269,7 @@ pub fn validate_successor(
         }
         doc.members
             .iter()
-            .filter_map(|m| PublicIdentity::decode(&m.identity).ok())
+            .filter_map(|m| PublicIdentity::decode_user(&m.identity).ok())
             .find(|i| i.fingerprint() == signer)
             .ok_or_else(not_admin)?
     } else {

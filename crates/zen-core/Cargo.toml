@@ -25,6 +25,9 @@ ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zero
 # FrodoKEM-976-SHAKE (spec/formats.md §7.6): pure Rust, checked against the
 # official KATs; pinned exactly, as a 0.x release.
 frodo-kem = { version = "=0.2.0", default-features = false, features = ["frodo976shake"] }
+# SLH-DSA-SHAKE-128s (FIPS 205), the trust roots' third half (spec/formats.md
+# §7.3): pure Rust, checked against NIST's ACVP vectors; pinned exactly.
+slh-dsa = { version = "=0.2.0", features = ["zeroize"] }
 # rand_core 0.10, the RNG traits frodo-kem's encapsulation takes.
 rand_core10 = { package = "rand_core", version = "0.10", default-features = false }
 x-wing = { version = "0.1", features = ["zeroize", "hazmat"] }

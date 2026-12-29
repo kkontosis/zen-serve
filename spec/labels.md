@@ -25,6 +25,7 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/keyslot-kek` | slot secret | `slot_id` (16 B) | keyslot key-encryption key |
 | `zen/v1/sig-ed25519` | identity seed | empty | Ed25519 secret seed |
 | `zen/v1/sig-ml-dsa-65` | identity seed | empty | ML-DSA-65 seed ξ |
+| `zen/v1/sig-slh-dsa` | identity seed | empty | a user identity's 48-byte SLH-DSA-SHAKE-128s seeds, as `XOF48` (formats.md §7.1) |
 | `zen/v1/device-sig` | device secret | empty | device identity seed |
 | `zen/v1/device-kem` | device secret | empty | X-Wing decapsulation seed |
 | `zen/v1/device-kem-frodo` | device secret | empty | the device's 88-byte FrodoKEM seed, as `XOF88` (formats.md §7.1) |
@@ -95,14 +96,14 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/sig/device-cert` | user identity | device certificate body (formats.md §7.4) |
 | `zen/v1/sig/commit` | device | reserved: roots are chained inside sealed values and named by device checkpoints (formats.md §14) instead |
 | `zen/v1/sig/checkpoint` | device | device checkpoint body (formats.md §14.2) |
-| `zen/v1/sig/acl` | admin identity | signed ACL document (formats.md §9) |
+| `zen/v1/sig/acl` | admin identity | signed ACL document (formats.md §9); a trust root, with an SLH-DSA half (formats.md §7.3) |
 | `zen/v1/sig/membership` | admin identity | reserved; the membership log is the ACL chain (formats.md §9) |
 | `zen/v1/sig/session` | device | sign-in challenge (formats.md §10) |
 | `zen/v1/sig/event` | device | reserved: events are chained (formats.md §5.1) and their chains named by device checkpoints |
 | `zen/v1/sig/tree-checkpoint` | device | reserved: tree states ride in device checkpoints (fs.md §9, formats.md §14) |
 | `zen/v1/sig/password-session` | password-derived key | sign-in challenge (formats.md §7.5, §10) |
 | `zen/v1/sig/db-root` | device | reserved: authenticated zen-db roots ride in device checkpoints (zendb.md §14, formats.md §14) |
-| `zen/v1/sig/fs-header` | admin identity | signed fs header (formats.md §12.1) |
+| `zen/v1/sig/fs-header` | admin identity | signed fs header (formats.md §12.1); a trust root, with an SLH-DSA half (formats.md §7.3) |
 | `zen/v1/sig/git-ssh-key` | user identity | a member's SSH key in the relayed git service's `ssh_keys` table (git.md §8.2) |
 | `zen/v1/sig/app-bundle` | release key | reserved: a signed app bundle checked by a bootstrap service worker (milestone 11) |
 

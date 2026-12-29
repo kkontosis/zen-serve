@@ -662,6 +662,16 @@ async fn password_sign_in_checks_challenge_origin_and_purpose() {
     };
     let r: R<CredentialId> = h.call("/v1/auth/password/set", Some(&dev), &short).await;
     assert_eq!(code(r).0, 400);
+    // The key's identity must be a user identity: its device form (no
+    // SLH-DSA key) is refused.
+    let device_form = PasswordSet {
+        identity: set.identity[..zen_core::sig::PUBLIC_IDENTITY_LEN].to_vec(),
+        ..set.clone()
+    };
+    let r: R<CredentialId> = h
+        .call("/v1/auth/password/set", Some(&dev), &device_form)
+        .await;
+    assert_eq!(code(r).0, 400);
     // No session, no registration.
     let r: R<CredentialId> = h.call("/v1/auth/password/set", None, &set).await;
     assert_eq!(code(r).0, 401);

@@ -177,7 +177,12 @@ From a 32-byte seed:
 ```
 ed25519 secret = KDF("zen/v1/sig-ed25519",   seed, "")
 ml-dsa-65 ξ    = KDF("zen/v1/sig-ml-dsa-65", seed, "")    → ML-DSA.KeyGen_internal(ξ)
+slh-dsa seeds  = XOF48("zen/v1/sig-slh-dsa", seed)        → SK.seed[16] ‖ SK.prf[16] ‖ PK.seed[16]
+                                                         → SLH-DSA-SHAKE-128s.KeyGen_internal (FIPS 205)
 ```
+
+* **User identities** (a member's identity, and the password-derived key of §7.5) have all three keys. The SLH-DSA key signs only the **trust roots** (§7.3), so it is made only when needed: its public key is the root of a tree of hashes (about 0.1 s natively, STATS §5.10).
+* **A device's signing identity** has the first two only: devices never sign trust roots.
 
 A **device secret** (32 B) derives three keys:
 
@@ -187,17 +192,19 @@ X-Wing seed   = KDF("zen/v1/device-kem", secret, "")             (the X-Wing dec
 Frodo seed    = XOF88("zen/v1/device-kem-frodo", secret)          (FrodoKEM-976-SHAKE's s ‖ seedSE ‖ z, §7.6)
 ```
 
-`XOF88(label, key)` is the first 88 bytes of BLAKE3's extended output in `derive_key` mode over `key` (so its first 32 bytes are `KDF(label, key, "")`).
+`XOF88(label, key)` is the first 88 bytes of BLAKE3's extended output in `derive_key` mode over `key` (so its first 32 bytes are `KDF(label, key, "")`). `XOF48` is the same, taking 48 bytes.
 
 ### 7.2 Encodings
 
 | Object | Layout | Size |
 |---|---|---|
-| public identity | `format ‖ suite ‖ ed25519_pk[32] ‖ ml-dsa-65_vk[1952]` | 1986 B |
-| device public | `public identity ‖ xwing_ek[1216] ‖ frodo_fp[32]` | 3234 B |
+| public identity (user) | `format ‖ suite ‖ ed25519_pk[32] ‖ ml-dsa-65_vk[1952] ‖ slh-dsa_pk[32]` | 2018 B |
+| public identity (device) | `format ‖ suite ‖ ed25519_pk[32] ‖ ml-dsa-65_vk[1952]` | 1986 B |
+| device public | `public identity (device) ‖ xwing_ek[1216] ‖ frodo_fp[32]` | 3234 B |
 | hybrid signature | `format ‖ suite ‖ ed25519_sig[64] ‖ ml-dsa-65_sig[3309]` | 3375 B |
+| trust-root signature | `hybrid signature ‖ slh-dsa_sig[7856]` | 11231 B |
 
-Fingerprints: `user_fp = FP(public identity)`, `device_fp = FP(device public)`.
+Fingerprints: `user_fp = FP(public identity)`, `device_fp = FP(device public)`. A decoder tells a user's public identity from a device's by its length; where a user identity is expected (the ACL's `members`, a certificate's signer, a password account), the 1986-byte form is refused.
 
 `frodo_fp = FP(frodo_ek)` names the device's FrodoKEM public key (15,632 B, §7.6), which is too large for a certificate in the ACL (§9: a signed ACL is one stored value of at most 100,000 B on FoundationDB). The key itself is stored beside the certificate (api.md §15.2) and checked against `frodo_fp` by whoever uses it.
 
@@ -210,6 +217,17 @@ sig = Ed25519.Sign(SM) ‖ ML-DSA-65.Sign_deterministic(SM, ctx = "")
 
 * `purpose` must be one of the signature purposes in labels.md.
 * Verification uses Ed25519 strict verification and ML-DSA verification with an empty context. **It succeeds only if both halves verify.**
+
+**Trust roots.** The purposes `zen/v1/sig/acl` (§9) and `zen/v1/sig/fs-header` (§12.1) sign the long-lived chains that clients pin. They take a third, hash-based half:
+
+```
+sig = Ed25519.Sign(SM) ‖ ML-DSA-65.Sign_deterministic(SM, ctx = "") ‖ SLH-DSA-SHAKE-128s.Sign(SM, ctx = "")
+```
+
+* SLH-DSA-SHAKE-128s is FIPS 205's set at NIST level 1 with SHAKE (n 16, h 63, d 7, a 12, k 14, w 16). Its security rests only on the hash function, so a break of lattices (ML-DSA) and of elliptic curves (Ed25519) leaves it standing. It allows 2^64 signatures per key.
+* It signs with FIPS 205's pure, external interface (`M′ = 0x00 ‖ 0x00 ‖ SM`, an empty context), **deterministically** (`opt_rand = PK.seed`).
+* **All three halves must verify,** and the signer must be a user identity with an SLH-DSA key. A trust-root purpose with a two-half signature is refused, and so is any other purpose with a three-half signature.
+* Why only these purposes: a signature is attacked when it is used, not by recording, so a broken signature can be replaced by signing again. The ACL and the signed headers are kept and pinned for as long as the fs lives. Signing costs about 1 s in the browser (STATS §5.10), which suits these rare signatures and not the frequent ones (sessions, checkpoints).
 
 ### 7.4 Device certificate (G1)
 
@@ -295,7 +313,7 @@ Grant = {fs: u32, topic: bytes?, rights: [text], subject: bytes(32)}
 
 ```
 SignedAcl = {doc: bytes, sig: bytes, signer: bytes(32)}        (CBOR)
-sig       = hybrid signature, purpose "zen/v1/sig/acl", msg = doc
+sig       = trust-root signature (§7.3), purpose "zen/v1/sig/acl", msg = doc
 H(doc)    = BLAKE3.derive_key("zen/v1/acl-chain", doc)
 ```
 
@@ -544,7 +562,7 @@ An admin signs each header version, chained like the ACL (§9):
 ```
 signed header = u8 0x80 ‖ u8 suite = 1 ‖ u32 fs ‖ u64 version ‖ prev(32) ‖ signer(32) ‖ lp(header) ‖ sig
 msg           = every byte before sig
-sig           = hybrid signature (§7.3), purpose "zen/v1/sig/fs-header", of msg
+sig           = trust-root signature (§7.3), purpose "zen/v1/sig/fs-header", of msg
 HH            = BLAKE3.derive_key("zen/v1/fs-header-chain", msg)
 ```
 

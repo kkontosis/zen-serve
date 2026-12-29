@@ -47,10 +47,9 @@ impl AclVersion {
 
     /// The member with this user fingerprint.
     pub fn member(&self, user_fp: &[u8]) -> Option<&Member> {
-        self.doc
-            .members
-            .iter()
-            .find(|m| PublicIdentity::decode(&m.identity).is_ok_and(|p| p.fingerprint() == user_fp))
+        self.doc.members.iter().find(|m| {
+            PublicIdentity::decode_user(&m.identity).is_ok_and(|p| p.fingerprint() == user_fp)
+        })
     }
 
     /// The member identity of an admin, by user fingerprint.
@@ -58,7 +57,7 @@ impl AclVersion {
         if !self.doc.admins.iter().any(|a| a.as_slice() == user_fp) {
             return None;
         }
-        PublicIdentity::decode(&self.member(user_fp)?.identity).ok()
+        PublicIdentity::decode_user(&self.member(user_fp)?.identity).ok()
     }
 }
 
@@ -94,7 +93,7 @@ pub fn verify_next(prev: Option<&AclVersion>, next: &AclVersion) -> Result<()> {
     let m = authority
         .member(signer)
         .ok_or_else(|| chain_error("signer is not a member"))?;
-    PublicIdentity::decode(&m.identity)
+    PublicIdentity::decode_user(&m.identity)
         .and_then(|p| p.verify(labels::SIG_ACL, &next.doc_bytes, &next.signed.sig))
         .map_err(|_| chain_error(format!("bad signature on version {}", next.version)))
 }

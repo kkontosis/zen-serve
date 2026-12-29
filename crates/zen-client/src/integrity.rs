@@ -969,7 +969,7 @@ impl Integrity {
             if st.dev_keys_acl != Some(acl.version) {
                 st.dev_keys.clear();
                 for m in &acl.doc.members {
-                    let Ok(id) = PublicIdentity::decode(&m.identity) else {
+                    let Ok(id) = PublicIdentity::decode_user(&m.identity) else {
                         continue;
                     };
                     for cert in &m.devices {
@@ -1001,7 +1001,7 @@ impl Integrity {
         let Some(m) = acl.member(&d.user) else {
             return Ok(None);
         };
-        let Ok(id) = PublicIdentity::decode(&m.identity) else {
+        let Ok(id) = PublicIdentity::decode_user(&m.identity) else {
             return Ok(None);
         };
         match verify_device_cert(&id, &d.cert) {

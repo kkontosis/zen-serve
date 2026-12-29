@@ -243,12 +243,15 @@ fn signature_vectors() -> Result<Value> {
     let (user, user_seed) = SigningIdentity::generate(&mut DetRng::new("user"))?;
     let msg = b"commit 42";
     let signature = user.sign(labels::SIG_COMMIT, msg)?;
+    let root_msg = b"trust root";
+    let trust_root = user.sign(labels::SIG_FS_HEADER, root_msg)?;
     let dev = fixture_device();
     let cert = sig::issue_device_cert(&user, &dev.public(), 1_790_000_000)?;
     Ok(json!({
-        "description": "Hybrid Ed25519 + ML-DSA-65 signatures (both deterministic).",
+        "description": "Hybrid Ed25519 + ML-DSA-65 signatures (both deterministic), and a trust-root signature with its third half, SLH-DSA-SHAKE-128s (deterministic, formats.md §7.3).",
         "user": {"seed": h(user_seed.as_ref()), "public": h(&user.public().encode()), "fingerprint": h(&user.public().fingerprint())},
         "signature": {"purpose": labels::SIG_COMMIT, "message": h(msg), "signature": h(&signature)},
+        "trust_root": {"purpose": labels::SIG_FS_HEADER, "message": h(root_msg), "signature": h(&trust_root)},
         "device_cert": {"device_rng_seed": "device", "device_fingerprint": h(&dev.public().fingerprint()),
                         "created_unix": 1_790_000_000u64, "cert": h(&cert)},
     }))

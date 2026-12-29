@@ -122,7 +122,7 @@ fn opaque_keyslot_vector_opens_from_file() {
 #[test]
 fn signature_vectors_verify_from_files() {
     let s = load("signatures.json");
-    let user = PublicIdentity::decode(&hx(&s["user"]["public"])).unwrap();
+    let user = PublicIdentity::decode_user(&hx(&s["user"]["public"])).unwrap();
     assert_eq!(user.fingerprint().to_vec(), hx(&s["user"]["fingerprint"]));
     let sig = &s["signature"];
     user.verify(
@@ -131,6 +131,20 @@ fn signature_vectors_verify_from_files() {
         &hx(&sig["signature"]),
     )
     .unwrap();
+    let root = &s["trust_root"];
+    let root_sig = hx(&root["signature"]);
+    assert_eq!(root_sig.len(), zen_core::sig::TRUST_ROOT_SIGNATURE_LEN);
+    user.verify(labels::SIG_FS_HEADER, &hx(&root["message"]), &root_sig)
+        .unwrap();
+    // The same bytes re-signed match: SLH-DSA signs deterministically.
+    let (again, _) =
+        zen_core::sig::SigningIdentity::generate(&mut zen_core::rng::DetRng::new("user")).unwrap();
+    assert_eq!(
+        again
+            .sign(labels::SIG_FS_HEADER, &hx(&root["message"]))
+            .unwrap(),
+        root_sig
+    );
     let (device, created) = verify_device_cert(&user, &hx(&s["device_cert"]["cert"])).unwrap();
     assert_eq!(
         device.fingerprint().to_vec(),

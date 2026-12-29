@@ -36,9 +36,15 @@ type FrodoEk = <Frodo as Kem>::EncapsulationKey;
 /// `XOF88(label, key)`: the first 88 bytes of BLAKE3's extended output in
 /// `derive_key` mode over `key` (spec/formats.md §7.1).
 pub fn xof88(label: &str, key: &[u8; 32]) -> Zeroizing<[u8; FRODO_SEED_LEN]> {
+    xof(label, key)
+}
+
+/// `XOF<N>(label, key)`: the first `N` bytes of BLAKE3's extended output in
+/// `derive_key` mode over `key` (spec/formats.md §7.1; `XOF88`, `XOF48`).
+pub fn xof<const N: usize>(label: &str, key: &[u8; 32]) -> Zeroizing<[u8; N]> {
     let mut h = blake3::Hasher::new_derive_key(label);
     h.update(key);
-    let mut out = Zeroizing::new([0u8; FRODO_SEED_LEN]);
+    let mut out = Zeroizing::new([0u8; N]);
     h.finalize_xof().fill(&mut out[..]);
     out
 }
