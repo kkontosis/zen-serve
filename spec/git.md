@@ -238,7 +238,7 @@ Built in 10.4 (`zen-git worker`, `zen-git repack`).
   * The repack topic `("git", "repack")` is under the prefix, so a writer appends there (§4 step 3.5) and a job consumes there with the grants above.
   * `setup` adds only the grants missing, so running it again (after adding members) is safe. A member added later has no topic grants until it runs again.
 * **The relayed service (§8.2)** checks each member's fs `read` and `write` before git runs, from the signed ACL. The handler's own device does the push, so it needs fs `write` and the topic's `append`.
-* **Branch protection, force-push rules and protected tags are cooperative.** The local server and handlers enforce what the repo's rules say for pushes through them. A member with fs `write` can still write any ref with a client of their own: the server can't read refs, so it can't check them (TECH_DEBT TD-GIT-REF-POLICY).
+* **There are no ref rules** (branch protection, force-push rules, protected tags). The local server and the handlers run `receive-pack` with git's defaults, so a forced push through them is accepted as it is through `git-remote-zen`. Rules there would be cooperative anyway: a member with fs `write` can write any ref with a client of their own, since the server can't read refs to check them (TECH_DEBT TD-GIT-REF-POLICY).
 
 ## 11. What the server sees
 

@@ -550,9 +550,9 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 ## TD-GIT-REF-POLICY
 
 * **Status:** open
-* **Context:** Branch protection, force-push rules and protected tags are cooperative (git.md §10). The local server and the relayed service's handlers enforce a repo's rules for pushes through them, but a member with fs `write` can write any ref with a client of their own: refs are sealed rows, so the server can't read them to check a rule.
+* **Context:** There are no ref rules: no branch protection, force-push rules or protected tags (git.md §10). The local server and the relayed service's handlers run `receive-pack` with git's defaults. Rules enforced there would only be cooperative: a member with fs `write` can write any ref with a client of their own, since refs are sealed rows the server can't read to check a rule.
 * **Why deferred:** Enforcing them needs a party that can read refs and that every push must pass through. The server can't read them, and a handler as the only writer would take fs `write` away from members.
-* **What it would take:** Either a protected ref's row signed by a party the rules name (members' clients then refuse refs without a valid signature, which detects a rogue push rather than preventing it), or one fs per protection level, with only the handler holding `write` on the protected one.
+* **What it would take:** For pushes through the local server and the handlers, a rules table in the `git` database (signed by an admin, as `ssh_keys` rows are by members) checked by the hook before its transaction. To bind every writer, either a protected ref's row signed by a party the rules name (members' clients then refuse refs without a valid signature, which detects a rogue push rather than preventing it), or one fs per protection level, with only the handler holding `write` on the protected one.
 
 ## TD-ACL-VALUE
 
