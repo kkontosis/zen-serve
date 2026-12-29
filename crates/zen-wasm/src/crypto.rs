@@ -1298,7 +1298,8 @@ impl FsHeader {
 
 // ------------------------------------------------------------------ identities
 
-/// A hybrid signing identity (a user). Secret.
+/// A hybrid signing identity (a user, with an SLH-DSA key for the trust
+/// roots, made when first needed: about 0.1 s). Secret.
 #[wasm_bindgen]
 pub struct SigningIdentity(sig::SigningIdentity);
 
@@ -1323,7 +1324,8 @@ impl SigningIdentity {
         self.0.public().fingerprint().to_vec()
     }
 
-    /// A hybrid signature with a purpose label (see [`label`]).
+    /// A hybrid signature with a purpose label (see [`label`]); a trust root
+    /// (`SIG_ACL`, `SIG_FS_HEADER`) gets the three-half signature (about 1 s).
     pub fn sign(&self, purpose: &str, msg: &[u8]) -> R<Vec<u8>> {
         self.0.sign(purpose, msg).map_err(core_err)
     }
@@ -1346,7 +1348,8 @@ impl SigningIdentity {
     }
 }
 
-/// Verify a hybrid signature by an encoded public identity.
+/// Verify a signature by an encoded public identity: every half, three for a
+/// trust root (formats.md §7.3).
 #[wasm_bindgen(js_name = verifySignature)]
 pub fn verify_signature(
     public_identity: &[u8],
