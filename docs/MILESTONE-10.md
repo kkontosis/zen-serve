@@ -744,6 +744,23 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     3. If it is still open, tell the user once that the merge hasn't reached GitHub. Set the third and last check-in about 4 h on; if that one finds nothing new too, stop and say so once.
   * The third check-in was set for 03:02 UTC, then cancelled: **PR #92 merged** (the user, 2026-12-29 23:02 UTC, d35fbed). **Step 10.8 is done.** The PR's subscription ended with the merge.
   * Restarted from main by fast-forward (d35fbed); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since f368981; the plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the bench (item 1 of "Step 10.9 in detail"), then CI's job and the docs.
+  * **Go** (the user). The checkout here was shallow again, so it was unshallowed (`git fetch --unshallow`, 651 commits).
+  * **The bench,** `packages/git/test/bench.test.ts` (`test(git):` ea9ce34), as item 1 says, plus:
+    * **10 new commits pushed, then fetched,** rather than a fetch of nothing, so the fetch moves data.
+    * **Disk per path over all its runs,** not per push: `du` of the store moves in steps (redb grows its file in regions), and the trial run read 0 for three paths' pushes and 65 MB for the relay's. The bench now loops path-outer, and logs the store's growth per run of each path, the packs' logical bytes, the mirror's size, and zen-serve's RSS after each run.
+    * **Options for looking closer:** `ZEN_GIT_BENCH_PATHS` (a subset), `ZEN_GIT_BENCH_WINDOW` (the relay's `window`) and `ZEN_GIT_BENCH_KEEP` (a copy of the store at the end).
+    * The synthetic repo has 20 incompressible files, not 20 per 100 MB: `round((MB − 20) / 4)`, so 89 MB packed at the default.
+  * **`ci:` 36b1597:** `files-bench` checks out the whole history, installs `openssh-client`, and runs the bench after the other benches.
+  * **Run twice here** (the release server, 10,457,048 B; 4 cores, Xeon 2.8 GHz; git 2.43.0, OpenSSH 9.6p1, Node 22.23): both passed, in 388 s and 353 s. The figures are in STATS §5.8. With `ZEN_BENCH` unset, both tests were skipped.
+  * **Negative control:** an `update-ref -d refs/heads/main` on each clone before the check failed both tests (`git rev-parse refs/heads/main … exited 128`). The line was removed, and the file compared clean against its copy.
+  * **What the bench found:**
+    1. **The relay pushes at about 3 MB/s:** the 89 MB pack took 30–38 s, against 6–7 s through the other ways in. That is the relayed-service throughput milestone 5.5 measured (2.7 MB/s for an SSH `cat`, STATS §5.5): every step a transaction, and SSH channel windows of 98 KB at `window = 1048576`. At `window = 16777216` the push took 23 s. Not a fault of this milestone: recorded as **TD-SVC-THROUGHPUT** (new), with GIT.md's advice to push large histories through `git-remote-zen`. Clones and small commands are fine.
+    2. **The relay grows the store's file 3–4× more than the other paths** (21–23 MB against 5.5 MB per run on this repository). Not a leak: a key tally of the store (a scratch tool over `zen_store::embedded`) after a relayed run and after a helper run found the same live data, 15.1 and 15.0 MB. The relay's input and output records are written and cleared, and redb keeps the freed pages; over four relayed runs of the large repo the file grew by 11, 12, 12 and 0.4 MB. Logged in OPS §9.
+    3. **The hook and a clone's helper grow with the pack** (to about 190 and 180 MB for 89 MB), though both stream it. Not separated yet; recorded in TD-MEMORY.
+    4. **zen-serve grows to its page cache** plus about 130 MB (330–387 MB): `cache_bytes`, as OPS §6 says.
+    5. **A wrong claim in the spec:** git.md §10 and TD-GIT-REF-POLICY said the local server and the handlers enforce a repo's ref rules. There are none: they run `receive-pack` with git's defaults. Corrected in `spec:` 2d91e29; TD-GIT-REF-POLICY now says what a rules table would take.
+  * **`docs:`:** GIT.md (a new opening section "Which way in": the three ways side by side, what each trusts, the post-quantum status of each; §8 costs from the release bench; a troubleshooting line); STATS §5.8 (the bench, three tables, the reading; the earlier debug-server figures kept, labelled); OPS §9 (four pitfalls); TECH_DEBT (TD-SVC-THROUGHPUT new, TD-MEMORY's git line, TD-GIT-SCOPE read and unchanged); CLIENT.md's link; README and DESIGN-3 §6 item 10 done; the Outcome below; this log.
+  * **CI:** dispatch run 52638189957 (`files_gib` 1, since only the git bench's figures are wanted) runs `files-bench` on 36b1597.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -2200,3 +2217,54 @@ The last step of the milestone. It adds no feature. It measures the three ways i
 * **The remote-helper model** (packs as files) may not support every git feature (shallow and partial clones); the spike says which, and the docs list them.
 * **The local server's mirror is plaintext on disk.**
 * **A relayed handler sees the plaintext** of every repo it serves.
+
+## Outcome
+
+Done. Milestone 10 keeps git repositories in an encrypted fs and serves them to stock git three ways, with the server blind to names, refs, oids and contents:
+* **`git-remote-zen`** (`zen://<host>/<fs>/<repo>`), for a member's own git
+* **`zen-git serve`**, SSH and smart HTTP on loopback, for IDEs, containers and scripts on that machine
+* **`zen-git relay`**, a relayed SSH service on zen-serve, for teammates' stock git with nothing installed
+
+All three share one core: a bare mirror per repo, synced from zen, with real `upload-pack` and `receive-pack` on it, and a `pre-receive` hook that makes each push one zen transaction (the pack's files, a compare-and-set of the refs and an event). On the way, the relayed-services SSH engine became post-quantum for current OpenSSH, and two hedges went in after a 2026 result against structured lattices: FrodoKEM-976 beside X-Wing for keys at rest, and SLH-DSA on the trust roots.
+
+What was built:
+* **Post-quantum SSH** (10.1): `sntrup761x25519-sha512` (both names) and `ssh-mldsa44-ed25519` host and user keys in the engine, the wasm binding and `@zen/svc`, read from OpenSSH 10.6p1's sources and tested against OpenSSH 9.6 on every build and 10.6p1 by hand (the `openssh-pq` job). suites.md's "Post-quantum status".
+* **The spec** (10.2, then each step's `spec:` commits): spec/git.md (§1–§13), from a spike with real git that chose the model.
+* **`@zen/git`** (10.3–10.6), a new package with two bins, `git-remote-zen` (and `git-remote-zen+http`) and `zen-git`:
+  * the helper (`connect`, protocol v2), the vault sign-in, the `git` database (`repos`, `refs`, `packs`, `ssh_keys`, `host_keys`), the mirror and its pid lock, the hook
+  * `zen-git setup`, `login`, `head`, `token`, `key add|import|list|remove`
+  * `zen-git worker` (geometric roll-ups on `("git", "repack")`, gc a day later), `repack`, and `publish` (a dumb-HTTP public copy)
+  * `zen-git serve` (10.5): SSH through our engine and smart HTTP through `git http-backend`, `authorized_keys` and tokens, the `Host` check, one session per fs
+  * `zen-git relay` (10.6): logins by keys their members signed, checked against the signed ACL at each login; rights checked before git runs; byte counts in the connection's state, so a step that runs twice is invisible to git; a command cut by a takeover fails cleanly
+* **`@zen/svc`** (10.5, 10.6): `listen()` (a layer on a local socket), the SSH `env` request, `SshStep.wakeOn`, `onClose` and `onRelease`.
+* **FrodoKEM-976** (10.7) beside X-Wing for device keys, device keyslots and service inboxes, its keys and ciphertexts stored beside the ACL and the header (`devices/kem/put|get`, the header's extras), since a value holds at most 100,000 B on FoundationDB.
+* **SLH-DSA-SHAKE-128s** (10.8) as a third half on ACL versions and signed fs headers; only user identities carry the key.
+* **The bench and the guides** (10.9): `packages/git/test/bench.test.ts`, run by `files-bench`; docs/GIT.md; STATS §5.8, §5.9, §5.10; OPS §9, §10, §11; CLIENT.md, SVC.md.
+
+Differences from the plan above:
+* **The helper is a hidden mirror behind `connect` (model (b)), not packs as files.** The spike showed packs as files lose shallow and partial clones silently; the mirror keeps every feature tested, and it became the local server's and the relay's core.
+* **Packs keep git's names, and each repo is a tree of its own** (10.2): node names are sealed, and one tree per repo keeps pushes to different repos from serializing.
+* **One repack topic per fs** (10.4), and **a repack is several short commits:** the bench found the first repack, one long commit, losing every conflict to a stream of pushes until the live packs reached 1,600–1,984.
+* **Two hedges were added** (10.7, 10.8; the user's choice after the lattice result). The KEM was switched to HQC-128, the cheapest of nine measured, and then reverted to FrodoKEM-976 for its level and maturity (the user's choice). NIST's smaller SLH-DSA sets (SP 800-230) were measured first and set aside: their one level-1 set takes minutes to make a key or sign.
+* **The relayed git service runs its steps in a database of its own** (`git-svc`), and **its host keys are in the fs**, readable by every member with fs `read` (git.md §11 says what that allows).
+* **`keccak` 0.2.4** (10.8): the lock's 0.2.2 made SLH-DSA and FrodoKEM about twice as slow in wasm.
+* **No ref rules** (10.9): the spec had said the local server and the handlers enforce them; there are none, and it says so now.
+* **Fixed along the way:** a lease test that outran its 300 ms lease on FoundationDB (`sequential_gate_and_fencing`), `named_lease`'s fixed sleep, `s_client_tls12_every_suite_and_group` on newer OpenSSL, and CI pinned to Ubuntu 24.04 when `ubuntu-latest` moved to 26.04 (TD-CI-UBUNTU-2604).
+
+Tests:
+* **Rust:** zen-svc's key-exchange, host-key and `env` tests against its client, OpenSSH 9.6 and 10.6p1; zen-core's combined KEM, keyslot and trust-root tests and the regenerated vectors; zen-server's `header_extras_follow_the_slots`, `device_kems` and `acl_versions_need_the_trust_root_signature`.
+* **TypeScript:** `packages/git/test`: `git.test.ts` (14), `repack.test.ts` (10), `serve.test.ts` (9), `channel.test.ts` (3), `relay.test.ts` (11), and the opt-in bench (2); `packages/svc/test/local.test.ts` (3); `frodokem.test.ts` (4). All with real git (2.43 here, 2.56 on CI) and OpenSSH.
+* **Negative controls,** each run once and logged per step: every new check failed with its mechanism off. Three first tries passed their tests and were redone until the test could tell: 10.6's stale ACL, 10.7's extra's fingerprint and 10.8's header length.
+
+Measurements (docs/STATS.md §5.8–§5.10), a release server on 4 cores:
+* **This repository's history** (651 commits, 4.6 MB): plain git pushes and clones it in 0.4 s. `git-remote-zen` pushes it in 1.9–2.1 s and clones it in 1.2–1.3 s; the local server clones it in 0.5–0.7 s; the relay in 0.9–1.0 s. A fetch of 10 commits takes 0.1–0.45 s against plain git's 0.03 s.
+* **A synthetic 89 MB repo:** the local server's HTTP clone matches plain git (1.6–1.8 s); the helper clones in 4.0–4.5 s; pushes take 5.6–8.3 s locally and 30–38 s through the relay (about 3 MB/s, TD-SVC-THROUGHPUT).
+* **Memory:** the helper 90–180 MB, the hook up to 194 MB, the local server up to 147 MB, a relay handler up to 186 MB.
+* **Hedges:** a FrodoKEM keyslot takes 5 ms natively and 9–13 ms in wasm; an inbox encapsulation 5 ms per connection; a trust-root signature 0.6–0.9 s natively and 0.8–1.0 s in wasm; a user identity's SLH key about 0.1 s.
+
+What stays open:
+* git's scope: push options, signed pushes, LFS, sha256 repos through the servers, SSH certificates, a command that survives a takeover (TD-GIT-SCOPE), and ref rules (TD-GIT-REF-POLICY)
+* the relayed services' throughput (TD-SVC-THROUGHPUT)
+* the ACL's and the header's single values (TD-ACL-VALUE, TD-HEADER-VALUE)
+* what grows in the hook and the helper with a large pack (TD-MEMORY)
+* the kanban race test (a proposed `racing` patch, on PR #84) and the harness's port race (a proposed patch, on PR #88), each for its own PR

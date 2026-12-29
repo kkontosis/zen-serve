@@ -316,7 +316,64 @@ Reading it:
 * **A flush is one commit per 256 blocks:** the blocks, about one level-1 node per touched region, the nodes above, and the root record. Sequential writes touch one level-1 node per 128 blocks, so a 1 MiB commit carries about 1.04 MiB of blocks and nodes.
 * **Every commit replaces the top node and the root record,** so commits of one volume are serial; one writer per volume is the model anyway.
 
-### 5.8 git-remote-zen (measured)
+### 5.8 Git over zen-serve (measured)
+
+**The three ways in against plain git** (milestone 10 step 9: `ZEN_BENCH=1 ZEN_SERVE_BIN=target/release/zen-serve npx vitest run packages/git/test/bench.test.ts`). The setup:
+* a **release** zen-serve (embedded backend) on the same machine, git 2.43.0, OpenSSH 9.6p1, Node 22, 4 cores (Intel Xeon at 2.8 GHz)
+* each path in its own repo on one server, three runs each:
+  1. **push** the whole history to a new repo
+  2. **clone** it `--bare`: through `git-remote-zen` as another member, with an empty cache; through the local server and the relay as the pusher, whose mirror is already synced
+  3. **push 10** new commits
+  4. **fetch** them into the clone
+* the baseline is plain git to a local bare repo (`file://`)
+* `zen-git serve` and `zen-git relay` (one handler, `window = 1048576`, `idle_secs = 600`) run as alice, with alice's mirrors
+* peak RSS: the helper and the hook through a preloaded module (`NODE_OPTIONS=--import`); the local server, the handler and zen-serve through `VmHWM`, reset before each operation (`clear_refs`)
+* the bench asserts only that each clone and fetch is right: the ref, and `fsck --strict`
+
+Each figure is the range of the two runs' medians.
+
+| This repository: 651 commits, 6,090 objects, one 4.6 MB pack | Push | Clone | Push 10 | Fetch |
+|---|---|---|---|---|
+| plain git, `file://` | 0.38–0.40 s | 0.37–0.38 s | 0.04 s | 0.03 s |
+| `git-remote-zen` | 1.9–2.1 s | 1.2–1.3 s | 0.84–0.93 s | 0.41–0.45 s |
+| `zen-git serve`, SSH | 1.7–2.1 s | 0.64–0.73 s | 0.68–0.71 s | 0.23–0.25 s |
+| `zen-git serve`, HTTP | 1.7–2.0 s | 0.46–0.58 s | 0.54–0.63 s | 0.11–0.12 s |
+| `zen-git relay` | 3.0–3.1 s | 0.93–0.98 s | 0.78–0.87 s | 0.42–0.45 s |
+
+| A synthetic repo: 2,000 commits over 2,000 source-like files, plus 20 incompressible 4 MiB files; 19,911 objects, one 89 MB pack | Push | Clone | Push 10 | Fetch |
+|---|---|---|---|---|
+| plain git, `file://` | 1.5–1.7 s | 1.7–1.8 s | 0.04 s | 0.03 s |
+| `git-remote-zen` | 6.3–7.1 s | 4.0–4.5 s | 0.79–0.88 s | 0.37–0.43 s |
+| `zen-git serve`, SSH | 7.1–8.3 s | 1.8–2.1 s | 0.67–0.75 s | 0.22–0.24 s |
+| `zen-git serve`, HTTP | 5.6–6.3 s | 1.6–1.8 s | 0.52–0.61 s | 0.10–0.11 s |
+| `zen-git relay` | 30–38 s | 7.0–7.9 s | 0.78–0.86 s | 0.39–0.42 s |
+
+| Peak RSS | This repository | The synthetic repo |
+|---|---|---|
+| the helper, push / clone | 91 / 110–116 MB | 91–92 / 173–180 MB |
+| the hook (any path's push) | 119–127 MB | 186–194 MB |
+| the local server, SSH / HTTP | 107–109 / 116–119 MB | 135–145 / 143–147 MB |
+| the relay's handler, push / clone | 128–140 / 149–166 MB | 171–182 / 177–186 MB |
+| zen-serve, after each path's runs | 13 MB at start; 37–40 (helper), 56–58 (SSH), 80–81 (HTTP), 140–141 (relay) | 330–387 MB |
+
+| Disk | This repository | The synthetic repo |
+|---|---|---|
+| the plain bare repo / the mirror | 4.9 / 5.0 MB | 89.5 / 89.6 MB |
+| the repo's packs in zen (logical) | 4.7 MB | 88.9 MB |
+| the server's store file, grown per run: helper / SSH / HTTP / relay | 5.5 / 5.7 / 5.3–5.4 / 21–23 MB | 89–91 / 99 / 97 / 133–139 MB |
+
+Reading it:
+* **The helper costs about a second per command over plain git:** Node with the client's wasm, a sign-in and a sync before git runs. A push starts it twice (the hook), so a 10-commit push takes 0.8–0.9 s against plain git's 40 ms. Its clones run at 2.4–3.5× plain git's, the pack downloaded and `index-pack --strict` run on it before `upload-pack`.
+* **The local server's HTTP clone is near plain git's** on the large repo (1.6–1.8 s against 1.7–1.8 s): its mirror is synced and `git http-backend` packs straight from it. SSH costs 1.1–1.3× HTTP there.
+* **Pushes cost about the same through every local path** (the hook cuts, uploads and commits the pack), 4–5× plain git on both repos.
+* **The relay moves about 3 MB/s per connection,** as relayed services do (§5.5: 2.7 MB/s for an SSH `cat` in milestone 5.5). Every SSH step is a zen-db transaction carrying what arrived since the last one, and each SSH channel's window is about 98 KB at `window = 1048576` (svc.md §7.2), so a large push is a few thousand steps. One run each at `window = 16777216` (the channel window about 1.6 MB): the synthetic push took 23 s against 31 s, and the clone 7.8 s against 7.2 s. Small fetches and pushes cost about what the helper's do. TECH_DEBT TD-SVC-THROUGHPUT.
+* **The hook and a clone's helper grow with the pack:** +60 to +70 MB for 89 MB over 4.6 MB. Both stream the pack to and from files, so what grows (the upload and download pipelines, or wasm memory, which never shrinks) isn't separated yet (TD-MEMORY).
+* **zen-serve grows to its page cache** (`[storage] cache_bytes`, 256 MiB) plus about 130 MB: every pack written passes through redb's cache (spec/OPS.md §6).
+* **The relay's store grows more** than the others' (+16 MB on this repository, +42 MB on the large one, per push and clone), though the live data is the same: a key tally of the store after a relayed run and after a helper run gave 15.1 and 15.0 MB. The relay writes each connection's input and output to the store and clears them once acked and written (keyspace.md §3.9), and redb keeps the freed pages in its file and reuses them: over four relayed runs of the large repo the file grew 11, 12, 12 and then 0.4 MB.
+
+On CI's runner (the `files-bench` job, by hand): see below, once its dispatch run has finished.
+
+**Earlier measurements, on the debug server** (milestone 10 steps 3 to 6, each by its own test).
 
 `packages/git/test/git.test.ts`'s memory test (milestone 10 step 3) pushes a repo's whole history through the helper, then clones it into another member's empty cache. The setup:
 * the debug server, with every Node process's peak RSS and wall time logged by a preloaded module (`NODE_OPTIONS=--import`)
