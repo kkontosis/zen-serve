@@ -62,6 +62,14 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 
 **Log:**
 * **Step 0** (plan): the user's answers: the plan straight to main with `[skip ci]`; a pinned publisher key, with a public log filed as TD-WEB-BUNDLE-LOG; self-service recovery with the key. Approved. `docs/MILESTONE-11.md` renamed to this file; 11.1's order corrected (after 11.0); DESIGN-3 §6, MILESTONE-13 and the README updated; TD-WEB-BUNDLE-LOG filed. Committed and pushed to the branch and to main, with no PR and no CI. Next, on the user's "go": plan step 11.0.1 in detail.
+* **Step 11.0.1** (member removal as one flow):
+  * **Go** (the user, "Go 11.0.1"). Planned from the code (detail below): no server or format change is needed. Keyslots don't name their member, so the flow sorts them by what they do name: devices through the ACL and the registry, credential slots through the member's credentials.
+  * **`spec:`** auth.md §14 "Removing a member" (the flow, the kept, dropped and lost slots, what a removed member keeps), with pointers from auth.md §4 and sw.md §8.
+  * **`client:`** `removeMember` (`packages/client/src/members.ts`, `Session.removeMember`) and `Session::remove_member` (`crates/zen-client/src/members.rs`). `rotate`'s callback also gets the old slots (TS), and the Rust client gains `rotate_with`, so a slot is sorted from the header it replaces.
+  * **Tests:** `packages/client/test/members.test.ts` (2) and `remove_member_cuts_off_and_rotates` in `crates/zen-client/tests/client.rs`. The negative controls: fs 2, not rotated, still opens to bob's old keys; under `keep`, his old file key still opens the new chunks.
+  * **Mutations,** each caught: grants left in the ACL; old slots kept as they were; slots sorted against the old head (bob's device kept, TS and Rust); credential slots not attributed. One mutation survived, a check that the member's own ACL devices were never kept: it was redundant (the new head no longer holds them), so it was removed.
+  * **Changed from the plan:** no test of removing the last admin. The `self` refusal already stops a caller from removing themselves, and the server's refusal of an ACL without an admin is its own, tested rule (formats.md §9.3).
+  * **Checks:** `npm run check`, clippy, fmt, and the client suites that rotate (keyslots, large, auth, members) all pass locally.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
@@ -145,3 +153,23 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Web Push is at most once.
 * Milestone 11.1 comes after 11.0.
 
+
+## Step 11.0.1 in detail: member removal
+
+* **Found in the code:**
+  * `rotate` drops every slot, and only device slots can be made again by an admin.
+  * Slots name a device (`recipient_fp`) or a credential, never a member.
+  * The server already deletes a leaving member's credentials and ends their sessions (auth.md §4), and refuses their devices (no member's identity verifies their certificates).
+* **The flow** (auth.md §14):
+  1. Checks: `not_found`, and `self`.
+  2. Read the member's credentials while they are still a member.
+  3. The ACL change: the member's entry, their grants, and their admin right.
+  4. One rotation per given fs. Slots are kept (the devices of remaining members, by an ACL or registry certificate), dropped (the member's own slots, and unknown devices) or lost (passphrase, recovery, and others' credential slots).
+  5. The report, with `unrotated` (fs the member had grants on that weren't given).
+* **Tests:**
+  * the ACL; every session and a new sign-in get 401
+  * each slot sorted
+  * carol's ACL device and her registry device open the new epoch
+  * bob's old keys open the old values but not the new ones
+  * `eager` gives a fresh file key
+  * the controls: `keep`, and an fs left unrotated
