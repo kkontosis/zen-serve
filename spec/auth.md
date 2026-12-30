@@ -110,7 +110,7 @@ cred record (CBOR) = { method: u8, created_unix: u64,
 Fields a server doesn't know are ignored, so a method can add its own without breaking older readers.
 
 * **Membership comes first.** A credential works only while its user is a member of the head ACL. An ACL version that removes a member deletes all their credentials in the same transaction, which also frees their login name. A member added back starts with none.
-* **Removal.** Removing a credential ends its sessions (§3).
+* **Removal.** Removing a credential ends its sessions (§3). Removing a member, with the key rotation that keeps them out of later data, is §14.
 * **Limits.** A user holds at most 100 stored credentials.
 * **Privacy.** The store never returns keys, salts, secret hashes or OPAQUE records, only metadata (api.md §3.9). In particular, the public identity of a password-derived key stays on the server: other members never see it, unlike the ACL's user identities. Each credential is readable only by its owner and by admins.
 
@@ -614,3 +614,40 @@ For implementers of later methods. A method:
 5. Documents itself in its section here, in api.md §3 and in TECH_DEBT.md for what it defers.
 
 Sessions of a method other than device keys stay valid only while their credential exists in the store (§3, step 4), so every such session must name a stored credential.
+
+## 14. Removing a member
+
+Removing a member is one client flow, run by an admin (`removeMember` in `@zen/client`, `Session::remove_member` in the Rust client; CLIENT.md §3). It needs no server support beyond §4: the server's part is the ACL change. The rest is key rotation (formats.md §2), which only clients can do.
+
+**Inputs:** the member's user fingerprint, an admin's signing identity for the ACL, and the fs to rotate, each unlocked by the admin at its current epoch. Optionally, a function that makes extra slots for each new epoch (the admin's own passphrase slot, for example).
+
+1. **Checks.** The head ACL must hold the member (`not_found` otherwise), and the member must not be the caller's own user (`self`): a member who removes themselves loses the session that would rotate.
+2. **What names the member,** read before the ACL changes:
+   * their credentials (api.md §3.9, as an admin), whose ids name their PRF and OPAQUE slots (formats.md §6)
+   * the fingerprints of their device certificates in the ACL
+3. **The ACL change** (formats.md §9), signed by the admin. It removes:
+   * the member's entry, with every device certificate in it
+   * every grant whose subject is the member
+   * the member from `admins`
+
+   The server refuses a document without an admin (§9.3), so the last admin can't be removed. On acceptance it deletes the member's credentials and ends their sessions (§4). Their device keys no longer sign in, since no member's identity verifies their certificates. This step comes before the rotations, so the member is cut off at once.
+4. **One rotation per fs** (formats.md §12). Every old slot is sorted into one of three sets:
+   * **Kept:** a device slot whose device belongs to a remaining member, either by a certificate in that member's ACL entry or by a registry entry (api.md §15.2) whose certificate verifies against that member's identity in the new head. It is made again for the new epoch, wrapped to the device's two KEMs (formats.md §7.6).
+   * **Dropped:** the member's device slots, slots of the member's credentials, and device slots of devices no remaining member vouches for.
+   * **Lost:** every other slot: passphrase, recovery, and other members' PRF and OPAQUE slots. Only their holders can make them again, and a passphrase or a recovery key may be known to the member being removed.
+
+   The extra slots are added, and the header is written by compare-and-set as any header change (signed if it was signed, so the session needs the admin's identity).
+5. **The report:**
+   * the new ACL version
+   * per fs: the new epoch and each slot kept, dropped or lost (its type and id, and the device fingerprint or credential id it names)
+   * `unrotated`: the fs the member had grants on that weren't given
+
+**After the removal:**
+* A remaining member whose only slot was lost opens the fs through one of their device slots, or through a slot an admin adds for them (`TD-FS-HEADER-SELF-SLOT`).
+* Writes seal under the new epoch. With file keys on (fs.md §4.2), `rekey_after_rotate` decides whether a file's next version takes a fresh key. **`eager` is the policy to set when the removed member may have kept chunks or file keys.**
+* An fs not rotated stays readable to the member's old keys for every later write, if they get its ciphertext. The server no longer serves it to them.
+
+**What a removed member keeps:**
+* every epoch key up to the removal, so every value, event and chunk sealed until then, wherever they kept or can still obtain a copy
+* the file keys of files they read, which open later versions that keep them (`rewrite` and `keep`)
+* the naming key NK, which isn't rotated (GAPS G2), so they can compute the key tokens, topic ids and node ids of names they guess, and follow the counts and sizes of what they still observe (zendb.md §15)
