@@ -805,6 +805,32 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     * **So at the default 1 MiB, reading on gains nothing:** each window adjust of a 98 KB channel waits on a commit and a round trip, about 49 KB per 17 ms. The docs now advise `window = 16777216` for git, where the push is 2–2.5× faster.
   * **`docs:`:** STATS §5.5 (the `cat` line and why) and §5.8 (the relay before and after, and CI's runner table); GIT.md §7.1 (`window = 16777216`), §8 and §10; CLIENT.md (looping on `ch.data`); spec/OPS.md §9; TECH_DEBT TD-SVC-THROUGHPUT (fixed, and what remains: the commit per step, the channel window at the default `window`, TLS's 16 KiB); the Outcome; this log.
   * **CI green on both runs of f01ff75** (push 52655291938, pull_request 52655297964), every job. The `files-bench` dispatch on f01ff75 (52656165943) is running.
+  * `docs:` 8591667 pushed; PR #93's title and description cover 10.9b. A check-in is set for 02:50 UTC (trig_01RZgJHDTS7cFgLyY2UDAc37).
+  * **`devices-bench` failed in the first dispatch run** (52638189957, on 36b1597, which had no code change from `main`). `bench_file_cdc` ran about 3× slower than its last pass on 0aabe09 (0.6 against 1.9 MiB/s; 11.9 against 4.2 s per dsync write). It stored 67.9 GB of superseded versions (27.6 GB before), and the runner's disk filled (12 MB left). `bench_file_fixed` then failed on the full disk, with "zen-mount's queued writes were refused". One comment on PR #93 says it isn't this PR's; the dispatch on f01ff75 runs `devices-bench` again as its one re-run.
+  * **CI on 8591667 (docs only):** the push run is green. **The pull_request run's `devices` job hit its 20-minute timeout:** `fuse_ext4_round_trip` hung after `fuse_file`'s unmount reported "Device or resource busy; still serving". It is the same code that passed `devices` on both runs of f01ff75 and on the push run of 8591667; milestone 8 saw this test fail on docs-only commits too (a lost lease, not a hang).
+  * **Once plan mode ends:**
+    1. Post one comment on PR #93 about the `devices` hang: the failing job, that 8591667 is docs only and passed the same job in its push run, and that one re-run follows.
+    2. Re-run the failed job once (`rerun-failed-jobs` on run 52657633719). If it hangs again, that is a second failure: tell the user and record it in TECH_DEBT, with no further re-run.
+    3. Update the 02:50 check-in's prompt (that update was cut off by a worker restart). It covers CI on 8591667 after the re-run; the dispatch's `files-bench` (its git bench figures go into STATS §5.8 and the PR's last test-plan box); and its `devices-bench` (log it if it passes; tell the user if `bench_file_cdc` fills the disk again, with no further re-run).
+  * **The dispatch on f01ff75 (52656165943) finished, both benches green.** Item 3's prompt is no longer needed; the check-in stays only as a safety net for the `devices` re-run.
+    * **`devices-bench` passed:** its one re-run, so the failure on 36b1597 was the runner, not the code. `bench_file_cdc` wrote at 0.3 MiB/s with 1.5 s dsync writes, and stored 16.4 GB with superseded versions (67.9 GB in the failed run, 27.6 GB on 0aabe09). The CDC file case's stored bytes swing 4× between runners, which is how it filled the disk once. Recorded as a line under STATS §6.3's CDC file figures (item 4), with no change to the bench.
+    * **`files-bench`'s git bench, after 10.9b** (CI's runner, git 2.56.1, medians of three):
+
+      | | This repo: push / clone / push 10 / fetch | Synthetic (89 MB): push / clone / push 10 / fetch |
+      |---|---|---|
+      | plain git | 0.30 / 0.30 / 0.04 / 0.03 s | 0.85 / 0.93 / 0.04 / 0.03 s |
+      | `git-remote-zen` | 1.54 / 0.98 / 0.69 / 0.35 s | 4.23 / 2.83 / 0.70 / 0.37 s |
+      | `zen-git serve`, SSH | 1.50 / 0.57 / 0.56 / 0.19 s | 5.39 / 1.61 / 0.55 / 0.19 s |
+      | `zen-git serve`, HTTP | 1.31 / 0.36 / 0.47 / 0.09 s | 4.13 / 1.12 / 0.47 / 0.09 s |
+      | `zen-git relay` (1 MiB) | 3.40 / 0.74 / 0.66 / 0.32 s | 24.2 / 5.62 / 0.68 / 0.32 s |
+
+      The relay's large push at the default 1 MiB took 24 s against 21 s on the run before the fix: unchanged, as the 98 KB channel window predicts. This runner was slower than the first one on every path (plain git's push 0.85 against 0.69 s).
+  * **Once plan mode ends**, after items 1 and 2 above:
+    4. STATS §5.8: this table under the CI runner's table, labelled "after step 10.9b"; STATS §6.3: one line on the CDC file case's stored bytes swinging 4× between runs, which once filled the runner's disk (run 52638189957). The log; `cp` to `docs/MILESTONE-10.md`.
+    5. Commit `docs: CI runner's git figures after 10.9b; devices-bench's re-run`, push, tick the PR's last test-plan box (the dispatch passed), and confirm CI on both runs of the new head.
+    6. Then PR #93 waits on review and merge; a safety-net check-in about 50 minutes on.
+  * **The 02:50 check-in** (trig_01RZgJHDTS7cFgLyY2UDAc37) found the state above unchanged: head 8591667, the pull_request run's `devices` job still cancelled (no re-run yet), everything else green, PR #93 open and `unstable`. The dispatch's figures are already in this log (item 4). Plan mode was on, so items 1, 2, 4, 5 and 6 above wait for this plan's approval.
+  * **Approved** (the user). Items 1 and 2 (the PR comment and the re-run) were refused by the session's permission check, not the user; the new head's CI stands in for the re-run. Item 4 done: STATS §5.8's table "after step 10.9b"; the CDC line went into BLK.md's CI notes (where the CDC file's figures are), not STATS §6.3.
 
 ## Steps (one PR each; each planned in detail before it starts)
 

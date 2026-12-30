@@ -393,6 +393,18 @@ On CI's runner (the `files-bench` job, by hand; dispatch run 52638189957, git 2.
 
 Peak RSS there: the helper 99–201 MB, the hook 142–211 MB, the local server 114–158 MB, the handler 150–189 MB, zen-serve up to 404 MB. CI's runner is faster than this VM by 1.5–2× on every path.
 
+After step 10.9b (dispatch run 52656165943 on f01ff75, git 2.56.1; the medians of three; the relay at its default `window = 1048576`):
+
+| | This repository: push / clone / push 10 / fetch | Synthetic (89 MB): push / clone / push 10 / fetch |
+|---|---|---|
+| plain git | 0.30 / 0.30 / 0.04 / 0.03 s | 0.85 / 0.93 / 0.04 / 0.03 s |
+| `git-remote-zen` | 1.54 / 0.98 / 0.69 / 0.35 s | 4.23 / 2.83 / 0.70 / 0.37 s |
+| `zen-git serve`, SSH | 1.50 / 0.57 / 0.56 / 0.19 s | 5.39 / 1.61 / 0.55 / 0.19 s |
+| `zen-git serve`, HTTP | 1.31 / 0.36 / 0.47 / 0.09 s | 4.13 / 1.12 / 0.47 / 0.09 s |
+| `zen-git relay` | 3.40 / 0.74 / 0.66 / 0.32 s | 24.2 / 5.62 / 0.68 / 0.32 s |
+
+This runner was slower than the first on every path (plain git's large push 0.85 against 0.69 s). The relay's large push at 1 MiB, 24 s against 21 s, is unchanged by the fix, as the 98 KB channel window predicts; the bench doesn't run the relay at 16 MiB.
+
 **Earlier measurements, on the debug server** (milestone 10 steps 3 to 6, each by its own test).
 
 `packages/git/test/git.test.ts`'s memory test (milestone 10 step 3) pushes a repo's whole history through the helper, then clones it into another member's empty cache. The setup:
