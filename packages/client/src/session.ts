@@ -15,6 +15,7 @@ import { newDevice } from './devices.js';
 import { ZenError } from './errors.js';
 import { Fs } from './fs.js';
 import type { CredentialVault } from './local/vault.js';
+import { type RemoveMemberOptions, type RemoveMemberReport, removeMember } from './members.js';
 import { type Authenticator, passkeyCreate } from './passkey.js';
 import { Stream, type StreamOptions } from './stream.js';
 import { type SvcConnectOptions, SvcSocket } from './svc.js';
@@ -237,6 +238,18 @@ export class Session {
       devices: fps,
     });
     return r.devices;
+  }
+
+  // ---------------------------------------------------------------- members
+
+  /**
+   * Remove member `user` (an admin's session, auth.md §14): the ACL change,
+   * which ends their sessions, then a rotation of each fs in `opts.fs` with
+   * slots for the remaining members' devices. Returns what was kept,
+   * dropped and lost in each header.
+   */
+  removeMember(user: Uint8Array, opts: RemoveMemberOptions): Promise<RemoveMemberReport> {
+    return removeMember(this, user, opts);
   }
 
   // ---------------------------------------------------------------- credentials
