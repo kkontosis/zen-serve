@@ -95,6 +95,16 @@ export {
 } from './passkey.js';
 export { type Argon2, Session, type UnlockMaterial } from './session.js';
 export {
+  MAX_LIVE_FILES,
+  MAX_SHARE_PARTS,
+  type OpenedShare,
+  openShare,
+  type SharedEntry,
+  type ShareLink,
+  type ShareOptions,
+  shareLink,
+} from './share.js';
+export {
   type CheckpointPush,
   type EphemeralMessage,
   offsetAfterVersion,
