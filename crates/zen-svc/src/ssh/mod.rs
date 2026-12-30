@@ -414,6 +414,88 @@ impl Conn {
         p
     }
 
+    /// Reads on within a step (svc.md §7.2, "Reading on within a step"),
+    /// after the application consumed channel data: `buf` is the input
+    /// after what the step has read so far. Only CHANNEL_DATA packets are
+    /// read, within the unread bound; reading stops before any other
+    /// message, and nothing is read during a key exchange, while a
+    /// question waits for [`Conn::authorize`], or while replies are held.
+    /// `consumed` adds to the step's ack; `held` says a complete packet is
+    /// left unread.
+    pub fn read_on(&mut self, buf: &[u8], now: u64) -> Progress {
+        let mut p = Progress::default();
+        if self.flags & ENDED != 0 {
+            p.error = Some(Error::Closed);
+            return p;
+        }
+        let idle = self.vc.is_none()
+            || !self.transport_ready()
+            || self.kex.is_some()
+            || self.auth.ask.is_some()
+            || !self.held.is_empty();
+        let (at, r) = if idle {
+            (0, Ok(()))
+        } else {
+            self.read_data(buf, now)
+        };
+        p.consumed = at;
+        let rest = &buf[at..];
+        p.held = r.is_ok()
+            && self.vc.is_some()
+            && matches!(self.rx.next_len(rest), Ok(Some(n)) if n <= rest.len());
+        match r {
+            Err(Stop::Fail(f)) => p.error = Some(self.fail(f)),
+            Err(Stop::Peer(reason, message)) => {
+                p.peer_closed = true;
+                p.error = Some(Error::Disconnected { reason, message });
+                self.flags |= PEER_ENDED | ENDED;
+            }
+            Ok(()) => {
+                if self.rekey_due(now) {
+                    self.send_kexinit();
+                }
+            }
+        }
+        p.out = std::mem::take(&mut self.out);
+        p.events = std::mem::take(&mut self.events);
+        p
+    }
+
+    /// [`Conn::read_on`]'s reading: CHANNEL_DATA packets only, each
+    /// opened on a copy of the receiving direction and kept only if it is
+    /// one.
+    fn read_data(&mut self, buf: &[u8], now: u64) -> (usize, Result<(), Stop>) {
+        let mut at = 0;
+        loop {
+            let rest = &buf[at..];
+            let total = match self.rx.next_len(rest) {
+                Ok(Some(n)) if n <= rest.len() => n,
+                Ok(_) => break,
+                Err(e) => return (at, Err(packet_error(e))),
+            };
+            let unread = self.unread();
+            if unread > 0 && unread + total > UNREAD_MAX {
+                break;
+            }
+            let mut rx = self.rx.clone();
+            let seq = rx.seq;
+            let payload = match rx.open(rest) {
+                Ok(Some((p, _))) => zeroize::Zeroizing::new(p),
+                Ok(None) => break,
+                Err(e) => return (at, Err(packet_error(e))),
+            };
+            if payload[0] != channel::MSG_CHANNEL_DATA {
+                break;
+            }
+            self.rx = rx;
+            at += total;
+            if let Err(e) = self.packet(seq, &payload, now) {
+                return (at, Err(e));
+            }
+        }
+        (at, Ok(()))
+    }
+
     /// Reads lines and packets until the input runs out or something
     /// holds reading back: the bytes consumed, and whether reading was
     /// held back with input left.

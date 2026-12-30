@@ -124,14 +124,13 @@ class ByteQueue {
 
   push(b: Uint8Array): void {
     if (this.end + b.length > this.buf.length) {
+      // A new buffer, never a move within this one: a step may still read
+      // its view (an SSH step reads on as its handler acks, svc.md §7.2).
       const n = this.length + b.length;
-      if (n <= this.buf.length && this.start > 0) {
-        this.buf.copyWithin(0, this.start, this.end);
-      } else {
-        const next = new Uint8Array(Math.max(n, this.buf.length * 2, 65_536));
-        next.set(this.buf.subarray(this.start, this.end));
-        this.buf = next;
-      }
+      const size = n <= this.buf.length ? this.buf.length : Math.max(n, this.buf.length * 2);
+      const next = new Uint8Array(Math.max(size, 65_536));
+      next.set(this.buf.subarray(this.start, this.end));
+      this.buf = next;
       this.end -= this.start;
       this.start = 0;
     }

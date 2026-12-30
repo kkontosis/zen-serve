@@ -104,7 +104,11 @@ export interface SshChannel {
   readonly closed: boolean;
   /** What the client sent and the handler hasn't acked. */
   readonly data: Uint8Array;
-  /** Consume the first `n` bytes of `data` (the client's window grows). */
+  /**
+   * Consume the first `n` bytes of `data` (the client's window grows).
+   * Once `data` is all consumed, the step reads on through its input, so
+   * `data` may then hold more: read it again after an ack.
+   */
   ack(n: number): void;
   /**
    * Send to standard output: the bytes taken, which may be fewer than
@@ -212,6 +216,8 @@ interface SshPrepared extends Prepared {
   events: SshEvent[];
   /** Reading stopped with complete input left (a question, unread data). */
   held: boolean;
+  /** The step's input, which the step reads on through as the handler acks (svc.md §7.2). */
+  input: Uint8Array;
   /** The engine ended the connection, or the client did. */
   ended: boolean;
   /** The engine state after the input. */
@@ -274,6 +280,7 @@ class SshLayerConn implements LayerConn<SshStep> {
         out: p.out,
         events: p.events.map(event).filter((e): e is SshEvent => e !== null),
         held: p.held,
+        input,
         ended,
         engineState: c.state(),
       };
@@ -309,7 +316,7 @@ class SshLayerConn implements LayerConn<SshStep> {
         s.done();
         const state = c.state();
         return {
-          inAck: p.consumed,
+          inAck: s.read,
           bytes: concat([p.out, ...s.out]),
           endFlag: c.ended ? SVC_CLOSE : 0,
           engineState: state,
@@ -381,6 +388,12 @@ class Step implements SshStep {
   cut = false;
   /** The keys of `wakeOn()`, if it was called. */
   keys: string[] | undefined;
+  /** Input read so far, from the input's start: the step's ack. */
+  read: number;
+  /** The last read stopped with a complete packet left. */
+  private held: boolean;
+  /** Reading on read something: data the handler may not have looked at. */
+  private readOnSome = false;
 
   constructor(
     readonly c: SW.SshConn,
@@ -391,6 +404,8 @@ class Step implements SshStep {
     this.peer = ctx.peer;
     this.state = ctx.state;
     this.events = p.events;
+    this.read = p.consumed;
+    this.held = p.held;
     this.room = ctx.outWindow - p.out.length - RESERVE;
     this.q = c.pendingAuthorize() ?? null;
     this.channels = c
@@ -431,6 +446,23 @@ class Step implements SshStep {
     this.consumed = true;
   }
 
+  /**
+   * @internal A channel's data is all consumed: read on through the
+   * step's input, channel data only (svc.md §7.2), so a step isn't held to
+   * the engine's unread bound. Every channel's data is then read again.
+   */
+  readOn(): void {
+    if (this.c.ended || this.read >= this.p.input.length) return;
+    const r = this.c.readOn(this.p.input.subarray(this.read), now());
+    this.read += r.consumed;
+    this.held = r.held;
+    this.send(r.out);
+    if (r.consumed === 0) return;
+    this.readOnSome = true;
+    const unread = new Map(this.c.channels().map((i) => [i.ch, i.unread]));
+    for (const ch of this.channels) ch.refresh(unread.get(ch.id) ?? 0);
+  }
+
   answer(ok: boolean): void {
     this.live();
     if (!this.q) throw new Error('answer() without a question');
@@ -457,9 +489,17 @@ class Step implements SshStep {
     if (this.q && !this.c.ended) this.answer(false);
   }
 
-  /** @internal Step again at once: held input can be read now, or output was cut short. */
+  /**
+   * @internal Step again at once: held input can be read now, output was
+   * cut short, or data read on is still unread (the handler may have
+   * looked before it came, and no input may come to start another step).
+   */
   again(): boolean {
-    return (this.p.held && (this.answered || this.consumed)) || this.cut;
+    return (
+      (this.held && (this.answered || this.consumed)) ||
+      this.cut ||
+      (this.readOnSome && this.channels.some((ch) => ch.pending > 0))
+    );
   }
 }
 
@@ -495,6 +535,18 @@ class Channel implements SshChannel {
     this.unread -= n;
     this.cached = this.cached?.subarray(n);
     this.s.consumedSome();
+    if (this.unread === 0) this.s.readOn();
+  }
+
+  /** @internal Bytes the handler hasn't acked. */
+  get pending(): number {
+    return this.unread;
+  }
+
+  /** @internal The engine read on: `unread` bytes wait now. */
+  refresh(unread: number): void {
+    this.unread = unread;
+    this.cached = undefined;
   }
 
   write(d: Uint8Array | string): number {
