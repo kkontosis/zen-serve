@@ -32,7 +32,7 @@ use zen_proto::{
 };
 use zen_store::{Txn, VERSIONS_PER_SEC};
 
-const METHOD: AuthMethod = AuthMethod::ShareLink;
+pub(crate) const METHOD: AuthMethod = AuthMethod::ShareLink;
 
 /// The most parts a share has (formats.md §15).
 pub const MAX_PARTS: usize = zen_core::share::MAX_PARTS as usize;

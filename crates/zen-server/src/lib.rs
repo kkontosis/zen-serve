@@ -414,7 +414,7 @@ pub async fn sweep_once(st: &Shared) -> error::ApiResult<()> {
     }
     let n = token::sweep(st).await?;
     if n > 0 {
-        tracing::debug!(removed = n, "expired API tokens");
+        tracing::debug!(removed = n, "expired API tokens and share links");
     }
     let n = upload::sweep(st, now).await?;
     if n > 0 {

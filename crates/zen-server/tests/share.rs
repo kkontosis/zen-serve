@@ -188,6 +188,22 @@ async fn chunk_held(h: &Harness, tok: &[u8], c: [u8; 16]) -> bool {
     r.chunks[0].data.is_some()
 }
 
+/// How many share links the caller holds.
+async fn share_count(h: &Harness, tok: &[u8]) -> usize {
+    let r: Credentials = h
+        .call(
+            "/v1/auth/credentials/list",
+            Some(tok),
+            &CredentialsList { user: None },
+        )
+        .await
+        .unwrap();
+    r.credentials
+        .iter()
+        .filter(|c| c.method == "share_link")
+        .count()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn share_links() {
     let h = Harness::start_with(|c| {
@@ -628,6 +644,10 @@ async fn share_links() {
         status(&h, "/v1/share/get", &l4, &ShareGet::default()).await,
         401
     );
+    // The sweeper deletes the expired credential, which ends its session.
+    assert_eq!(share_count(&h, &b).await, 3);
+    zen_server::sweep_once(st).await.unwrap();
+    assert_eq!(share_count(&h, &b).await, 2, "the expired link is swept");
 
     // ---- the sharer loses read on fs 1: 403; then leaves: 401.
     let carol = User::new(3);
