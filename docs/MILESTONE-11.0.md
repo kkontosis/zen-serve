@@ -74,6 +74,12 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * **Step 11.0.2** (token scopes, TD-AUTH-TOKEN-SCOPES):
   * **Go** (the user approved the plan, which said its approval is the go). Planned from the code: no ACL or format change. The scope lives in the token's server-side credential record and only intersects the ACL.
   * **`spec:`** auth.md §9.1 "Scopes" (the shape, the intersection, admin only with `admin: true`, identity routes refused, the cost); api.md §3.8 `scope` and its 400s, §3.9 `scope` in listings; TD-AUTH-TOKEN-SCOPES resolved.
+  * **`server:`** `TokenScope` and `ScopeGrant` (zen-proto), on `ApiTokenCreate` and `Credential`; `crates/zen-server/src/scope.rs` validates a scope at issue and parses it into bitmasks, cached with the token's `SessionInfo`. `Caller`'s `fs_rights`, `topic_rights`, `has_topic_grants` and `is_admin` are the ACL's AND the scope's; `require_fs` and `require_topic` use them. The three routes that read `caller.acl` directly (`fs/list`, `fs/header/get`, `require_any_right` for checkpoints and the stream) now use them, and `devices/register` and `devices/kem/put` refuse scoped tokens (`require_unscoped`).
+  * **`client:`** `createApiToken({…, scope})`.
+  * **Tests:** `api_token_scopes` in `crates/zen-server/tests/auth.rs`: validation (400s); reads in scope, writes out of it, fs 2 not widened beyond the ACL's read; topic reads under P only, no append or consume; the stream's subscriptions; checkpoints' "any right" both ways; `fs/list`; identity routes; admin only with `admin: true`, and not for a non-admin; the scope in listings; removal ends the token. The control: an unscoped token of the same member keeps every right. The client's auth test: a scoped token's `fsList`, its listing, a 400, revocation.
+  * **Mutations,** each caught by `api_token_scopes`: the scope ignored in `require_fs`, `require_topic`, `is_admin`, `has_topic_grants`, `require_any_right`, `fs/list`, `header/get`; `require_unscoped` a no-op.
+  * **Changed from the plan:** no `TokenScope` re-export from `@zen/client`. Wire types come from `@zen/wasm`, as for every other request.
+  * **Checks:** `npm run check`, clippy, fmt, the server auth suite (19) and the client auth test (9) pass locally.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
@@ -157,6 +163,12 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Web Push is at most once.
 * Milestone 11.1 comes after 11.0.
 
+
+## Step 11.0.2 in detail: token scopes
+
+* **Found in the code:** rights are checked in `Caller::require_*`. Only three routes read `caller.acl` directly, and only `is_admin()` (not `require_admin`, which refuses every token) let an admin's token through to `header/put`, `admin/status` and the adversary.
+* **The design** (auth.md §9.1): a scope `{grants: [{fs, topic?, rights}], admin}`, in the ACL's grant shape without a subject, fixed at issue. The effective right is the ACL's AND the scope's, every request. Unscoped tokens are unchanged.
+* **Cost:** a scope is parsed once per cache fill into a few bitmask entries; sessions carry `None`.
 
 ## Step 11.0.1 in detail: member removal
 

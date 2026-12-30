@@ -39,11 +39,12 @@ const session = await client.signInPassword('alice', 'correct horse');
 | 1 device key | `client.signInDevice({identity, device, cert})` | an admin adds the device certificate to the ACL |
 | 2 passkey | `client.signInPasskey(authenticator, {user?, prfSalts?})` | `session.registerPasskey(authenticator, {prf: true})` |
 | 3 OPAQUE | `client.signInOpaque(name, password)` | `session.registerOpaque(name, password)` |
-| 4 API token | `client.withApiToken('zen_at_…')` | `session.createApiToken({user})` (admins) |
+| 4 API token | `client.withApiToken('zen_at_…')` | `session.createApiToken({user, scope?})` (admins) |
 | 5 TLS client certificate | `client.signInMtls()` | `session.registerMtls()` |
 | 6 password-derived key (default) | `client.signInPassword(name, password)` | `session.setPassword(name, password)` |
 
 * **Passkeys** go through an `Authenticator`: `browserAuthenticator()` uses `navigator.credentials`; in Node, pass your own (`@zen/client/testing` has a software one for tests).
+* **API token scopes** (auth.md §9.1): `createApiToken({user, scope: {grants: [{fs: 1, rights: ['read']}, {fs: 1, topic: prefix, rights: ['append']}], admin: false}})` gives a token only the member's rights that its scope also names, checked on every request against the head ACL. It never widens them, and keeps the member's admin right only with `admin: true`. A scoped token can't register devices or publish their keys. The scope is fixed: revoke the token and issue another to change it. `session.credentials(user)` shows it.
 * **mTLS in Node** needs an undici `Agent` with the certificate: `connect(url, {fetchInit: {dispatcher}})`. A browser presents its own certificate.
 * A wrong password with OPAQUE is detected by the client itself (the server's response doesn't open); it still surfaces as the same 401 as every other credential failure.
 * Errors are `ZenError {status, code, retryAfterMs?}` with the codes of spec/api.md §1. Requests refused with 503, or 429 with `Retry-After`, are retried automatically (3 attempts).
