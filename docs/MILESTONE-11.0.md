@@ -70,6 +70,10 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Mutations,** each caught: grants left in the ACL; old slots kept as they were; slots sorted against the old head (bob's device kept, TS and Rust); credential slots not attributed. One mutation survived, a check that the member's own ACL devices were never kept: it was redundant (the new head no longer holds them), so it was removed.
   * **Changed from the plan:** no test of removing the last admin. The `self` refusal already stops a caller from removing themselves, and the server's refusal of an ACL without an admin is its own, tested rule (formats.md §9.3).
   * **Checks:** `npm run check`, clippy, fmt, and the client suites that rotate (keyslots, large, auth, members) all pass locally.
+  * **CI green on both runs of d88b97f** (push 52808941079, pull_request 52808970104): 10 success, 6 skipped. **Merged** as PR #95 (2fbb43a).
+* **Step 11.0.2** (token scopes, TD-AUTH-TOKEN-SCOPES):
+  * **Go** (the user approved the plan, which said its approval is the go). Planned from the code: no ACL or format change. The scope lives in the token's server-side credential record and only intersects the ACL.
+  * **`spec:`** auth.md §9.1 "Scopes" (the shape, the intersection, admin only with `admin: true`, identity routes refused, the cost); api.md §3.8 `scope` and its 400s, §3.9 `scope` in listings; TD-AUTH-TOKEN-SCOPES resolved.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 

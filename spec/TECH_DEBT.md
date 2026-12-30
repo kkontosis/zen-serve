@@ -50,7 +50,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-AUTH-TOKEN-SCOPES
 
-* **Status:** open
+* **Status:** resolved by the commit "spec: API token scopes (auth.md §9.1)", step 11.0.2: an optional `scope` in the token's credential record, intersected with the member's ACL rights on every request. Per-device scopes (TD-SW-SCRIPTS, option 1) stay open.
 * **Context:** An API token (auth.md §9) carries all the rights of its member, admin included, except managing sign-in. There is no way to limit a token to some filesystems, topics or rights.
 * **Why deferred:** Rights are granted to members by the signed ACL, the single source of truth. Scoping a token below its member would add a second, server-side rights system. A dedicated member per service, with narrow grants, already gives least privilege.
 * **What it would take:** Either an optional `scope` in the token record that intersects the member's rights (fs ids, topic prefixes, a rights mask), enforced in `Caller::require_*`; or admin-signed scopes in the ACL. Plus spec, tests, and a decision on which of the two keeps the ACL authoritative.
