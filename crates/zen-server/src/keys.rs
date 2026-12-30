@@ -449,6 +449,22 @@ pub fn upload_ref(fs: u32, session: &[u8], kind: u8, id: &[u8]) -> Vec<u8> {
     upload_refs(fs, session).int(kind.into()).bytes(id).finish()
 }
 
+/// `("sp", fs, session)`: a share link's parts (api.md §17), held by its
+/// session.
+pub fn share_parts(fs: u32, session: &[u8]) -> Key {
+    Key::new().str("sp").int(fs.into()).bytes(session)
+}
+
+/// `("sp", fs)`: every share link's parts on `fs`.
+pub fn all_share_parts(fs: u32) -> Key {
+    Key::new().str("sp").int(fs.into())
+}
+
+/// A share link's part `i`: `("sp", fs, session, i)` → the sealed part.
+pub fn share_part(fs: u32, session: &[u8], i: u32) -> Vec<u8> {
+    share_parts(fs, session).int(i.into()).finish()
+}
+
 /// `("ux", fs)`: the sessions by expiry (0 once closed).
 pub fn upload_expiry(fs: u32) -> Key {
     Key::new().str("ux").int(fs.into())

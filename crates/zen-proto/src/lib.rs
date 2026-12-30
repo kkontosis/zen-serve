@@ -243,17 +243,20 @@ pub enum AuthMethod {
     Mtls = 5,
     /// 6: a hybrid key derived from a password on the client.
     PasswordKey = 6,
+    /// 7: share links, reading one share's content (spec/auth.md §15).
+    ShareLink = 7,
 }
 
 impl AuthMethod {
     /// Every method, by id.
-    pub const ALL: [AuthMethod; 6] = [
+    pub const ALL: [AuthMethod; 7] = [
         AuthMethod::DeviceKey,
         AuthMethod::Passkey,
         AuthMethod::Opaque,
         AuthMethod::ApiToken,
         AuthMethod::Mtls,
         AuthMethod::PasswordKey,
+        AuthMethod::ShareLink,
     ];
 
     /// The method's id.
@@ -275,6 +278,7 @@ impl AuthMethod {
             AuthMethod::ApiToken => "api_token",
             AuthMethod::Mtls => "mtls",
             AuthMethod::PasswordKey => "password_key",
+            AuthMethod::ShareLink => "share_link",
         }
     }
 
@@ -938,6 +942,145 @@ pub struct Credential {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub scope: Option<TokenScope>,
+    /// A share link's fs and kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub share: Option<ShareInfo>,
+}
+
+/// A share link in a credential listing (spec/api.md §3.9).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct ShareInfo {
+    /// fs_id.
+    pub fs: u32,
+    /// Whether it is a live link.
+    pub live: bool,
+}
+
+/// The bearer-text prefix of a share link's token (spec/auth.md §15).
+pub const SHARE_TOKEN_PREFIX: &str = "zen_sh_";
+
+/// What a snapshot share pins (spec/api.md §17.1).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct SharePins {
+    /// Chunk ids.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub chunks: Vec<ByteBuf>,
+    /// Page ids.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub pages: Vec<ByteBuf>,
+}
+
+/// A live share's files (spec/api.md §17.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct ShareLive {
+    /// The tree.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub tree: Vec<u8>,
+    /// The nodes.
+    pub nodes: Vec<ByteBuf>,
+}
+
+/// `POST /v1/share/create` request (spec/api.md §17.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct ShareCreate {
+    /// fs_id.
+    pub fs: u32,
+    /// The link's token T (spec/formats.md §15).
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub token: Vec<u8>,
+    /// The sealed parts, in index order.
+    pub parts: Vec<ByteBuf>,
+    /// A snapshot's pins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub pins: Option<SharePins>,
+    /// A live link's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub live: Option<ShareLive>,
+    /// Lifetime in seconds; default 7 days, capped at 365.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub ttl_secs: Option<u64>,
+    /// A label, for listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub label: Option<String>,
+}
+
+/// `POST /v1/share/create` response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct ShareCreated {
+    /// The credential id.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub id: Vec<u8>,
+    /// Expiry, unix seconds.
+    pub expires_unix: u64,
+}
+
+/// `POST /v1/share/get` request (share links only).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct ShareGet {
+    /// The first part to return; default 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub from: Option<u32>,
+}
+
+/// `POST /v1/share/get` response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct Share {
+    /// fs_id.
+    pub fs: u32,
+    /// Whether it is a live link.
+    pub live: bool,
+    /// The share's part count.
+    pub n: u32,
+    /// Expiry, unix seconds.
+    pub expires_unix: u64,
+    /// Parts from `from` on, as many as fit `max_range_bytes` (at least one).
+    pub parts: Vec<ByteBuf>,
 }
 
 /// `POST /v1/auth/credentials/list` response.
@@ -3033,6 +3176,11 @@ pub struct ChunksGet {
     pub fs: u32,
     /// Chunk ids.
     pub ids: Vec<ByteBuf>,
+    /// Share links: the page that lists `ids` (spec/api.md §17.3); other
+    /// callers' is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub page: Option<ByteBuf>,
 }
 
 /// One chunk.

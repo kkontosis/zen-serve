@@ -89,6 +89,32 @@ pub struct CredRecord {
     /// The scope an API token was issued with (spec/auth.md §9.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<zen_proto::TokenScope>,
+    /// A share link's share (spec/auth.md §15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<ShareRec>,
+}
+
+/// A share link's record (spec/auth.md §4, §15).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShareRec {
+    /// The fs.
+    pub fs: u32,
+    /// The share's own upload session: its pins and parts.
+    pub session: ByteBuf,
+    /// The part count.
+    pub parts: u32,
+    /// A live link's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<ShareLiveRec>,
+}
+
+/// A live link's files.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShareLiveRec {
+    /// The tree.
+    pub tree: ByteBuf,
+    /// The nodes.
+    pub nodes: Vec<ByteBuf>,
 }
 
 impl CredRecord {
@@ -115,6 +141,10 @@ impl CredRecord {
             label: self.label.clone(),
             last_used_unix: self.last_used_unix,
             scope: self.scope.clone(),
+            share: self.share.as_ref().map(|s| zen_proto::ShareInfo {
+                fs: s.fs,
+                live: s.live.is_some(),
+            }),
         }
     }
 }
@@ -215,8 +245,12 @@ pub fn put(t: &mut Box<dyn Txn>, user: &Fp, id: &Fp, rec: &CredRecord) {
     }
 }
 
-/// Delete a credential, with its owner and name-index entries.
+/// Delete a credential, with its owner and name-index entries. A share
+/// link's session is closed, so the sweeper releases its pins and parts.
 pub async fn delete(t: &mut Box<dyn Txn>, user: &Fp, id: &Fp, rec: &CredRecord) -> ApiResult<()> {
+    if let Some(s) = &rec.share {
+        crate::share::end(t, s).await?;
+    }
     t.clear(&keys::cred(user, id));
     t.clear(&keys::cred_owner(id));
     if let (Some(h), Some(m)) = (rec.name_hash(), rec.method()) {

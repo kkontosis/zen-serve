@@ -129,6 +129,7 @@ pub async fn resolve(st: &Shared, bearer: &[u8]) -> ApiResult<Caller> {
                     .scope
                     .as_ref()
                     .map(|s| std::sync::Arc::new(crate::scope::Scope::parse(s))),
+                share: None,
             };
             st.sessions.lock().expect("session lock").insert(
                 id,
@@ -154,6 +155,7 @@ pub async fn resolve(st: &Shared, bearer: &[u8]) -> ApiResult<Caller> {
         session: id,
         acl,
         scope: info.scope,
+        share: None,
     })
 }
 

@@ -25,6 +25,9 @@ pub struct SessionInfo {
     /// An API token's scope (spec/auth.md §9.1); `None` for sessions and
     /// unscoped tokens.
     pub scope: Option<Arc<crate::scope::Scope>>,
+    /// A share link's share (spec/auth.md §15); `None` for every other
+    /// method.
+    pub share: Option<Arc<crate::share::ShareCap>>,
 }
 
 /// A session as cached by this node.

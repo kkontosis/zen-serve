@@ -33,6 +33,7 @@ pub const IMPLEMENTED: &[AuthMethod] = &[
     AuthMethod::ApiToken,
     AuthMethod::Mtls,
     AuthMethod::PasswordKey,
+    AuthMethod::ShareLink,
 ];
 
 /// The order in which a client offers sign-in methods: the first one that
@@ -105,6 +106,9 @@ pub struct Caller {
     /// ACL's AND the scope's. Read rights through the methods, never
     /// `acl` directly.
     pub scope: Option<Arc<Scope>>,
+    /// A share link's share (auth.md §15). Its scope is then empty: every
+    /// right outside the share is zero.
+    pub share: Option<Arc<crate::share::ShareCap>>,
 }
 
 impl Caller {
@@ -149,10 +153,11 @@ impl Caller {
         }
     }
 
-    /// 403 unless the caller signed in interactively: API tokens can't
-    /// manage credentials or the origin policy (auth.md §9).
+    /// 403 unless the caller signed in interactively: API tokens and share
+    /// links can't manage credentials or the origin policy (auth.md §9,
+    /// §15).
     pub fn require_interactive(&self) -> ApiResult<()> {
-        if self.method == AuthMethod::ApiToken {
+        if matches!(self.method, AuthMethod::ApiToken | AuthMethod::ShareLink) {
             Err(forbidden("API tokens cannot manage sign-in"))
         } else {
             Ok(())
@@ -227,6 +232,7 @@ fn decode_session(v: &[u8]) -> Option<SessionInfo> {
         method,
         expires_unix: u64::from_be_bytes(v[64..72].try_into().expect("8")),
         scope: None,
+        share: None,
     })
 }
 
@@ -280,6 +286,9 @@ async fn lookup_session(st: &Shared, hash: &[u8; 32]) -> ApiResult<Option<Sessio
 /// Resolve a bearer token, a session token or an API token (auth.md §9),
 /// against the current ACL.
 pub async fn resolve(st: &Shared, token: &[u8]) -> ApiResult<Caller> {
+    if crate::share::is_share_token(token) {
+        return Err(forbidden("a share link reads only its share"));
+    }
     if crate::token::is_api_token(token) {
         return crate::token::resolve(st, token).await;
     }
@@ -321,6 +330,7 @@ pub async fn resolve(st: &Shared, token: &[u8]) -> ApiResult<Caller> {
         session: hash,
         acl,
         scope: None,
+        share: None,
     })
 }
 
@@ -336,7 +346,7 @@ pub fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
 /// Resolve a Bearer header's value: an API token, or a session token in
 /// base64url.
 pub async fn resolve_bearer(st: &Shared, h: &str) -> ApiResult<Caller> {
-    if crate::token::is_api_token(h.as_bytes()) {
+    if crate::token::is_api_token(h.as_bytes()) || crate::share::is_share_token(h.as_bytes()) {
         return resolve(st, h.as_bytes()).await;
     }
     let token = URL_SAFE_NO_PAD
@@ -350,6 +360,9 @@ impl FromRequestParts<Shared> for Caller {
 
     async fn from_request_parts(parts: &mut Parts, st: &Shared) -> Result<Self, ApiError> {
         let h = bearer(&parts.headers).ok_or_else(|| unauthorized("missing bearer token"))?;
+        if crate::share::is_share_token(h.as_bytes()) {
+            return crate::share::resolve(st, h.as_bytes(), parts.uri.path()).await;
+        }
         resolve_bearer(st, h).await
     }
 }
@@ -499,6 +512,7 @@ pub async fn issue_session(
         method,
         expires_unix: unix_now() + ttl,
         scope: None,
+        share: None,
     };
     let hash = token_hash(&token);
     // Idempotent: a retry after an unknown result finds its own session.
