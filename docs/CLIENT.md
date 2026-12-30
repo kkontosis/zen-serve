@@ -175,7 +175,7 @@ for await (const batch of tree.changes(cursor, { waitMs: 25_000 })) { … }
 * **Edits and appends.** `edit(node, version, [{offset, remove, insert}, …])` writes a version changed in place: untouched pages are taken over unread, and only the touched pages and the chunks around each edit are fetched and uploaded, so the cost doesn't grow with the file. `append(node, bytes)` is an edit at the end: one page and one chunk are read. `editUpload` is the same without the write. A file of fixed chunks keeps them: there an insertion or deletion of other than whole chunks shifts every later chunk, and the rest of the file is read and uploaded again.
 * **Resumable uploads.** `upload(node, data, {onProgress})` reports an `UploadState` after each commit, in commit order. The state is the pages done plus at most one page of chunks, so it stays small. Keep it, sealed: it holds the file key. `onProgress`'s second argument lists the chunk and page ids that commit put. `upload(node, rest, {resume: state})` continues with the rest of the source, from `state.size`, sending nothing again. Without a session it works while the uploaded chunks are within `chunk_grace_secs` (24 h by default).
 * **Upload sessions** (api.md §12.1). With `{session: true}`, `upload` and `writeFile` run under a session that holds what they upload until it is closed or expires (`sessionTtlSecs`, default the server's `upload_ttl_secs` of 7 days; renewed as the upload goes). That makes a resume work after the grace period, and the state carries the session. `writeFile` closes it after the write. `upload` leaves it open (`Upload.session`): close it with `tree.closeUpload(session)` once written. `tree.uploads()` lists the caller's open sessions on the fs (at most 64), so a client that lost its state can close them. A resume after the session expired fails with 412 `upload_gone`.
-* **File keys** (fs.md §4.2) are a policy of the fs, kept in its header: `fs.policy` (`{fileKeys, rekeyAfterRotate, chunking}`) and, for admins, `fs.setPolicy({fileKeys: true})` (or `{chunking: 'fixed'}`). Off (the default), chunks are sealed under the fs keys and reused across rotations. On, each file gets a key of its own, which milestone 11 will use to share one file; after a rotation, `rekeyAfterRotate` says when a file gets a fresh key (`rewrite`: on a write without `previous`; `eager`: on its next write, re-uploading every chunk; `keep`: never). Readers need no setting: each manifest says how its chunks are keyed.
+* **File keys** (fs.md §4.2) are a policy of the fs, kept in its header: `fs.policy` (`{fileKeys, rekeyAfterRotate, chunking}`) and, for admins, `fs.setPolicy({fileKeys: true})` (or `{chunking: 'fixed'}`). Off (the default), chunks are sealed under the fs keys and reused across rotations. On, each file gets a key of its own, which share links need (below); after a rotation, `rekeyAfterRotate` says when a file gets a fresh key (`rewrite`: on a write without `previous`; `eager`: on its next write, re-uploading every chunk; `keep`: never). Readers need no setting: each manifest says how its chunks are keyed.
 * **Reads** fetch only the chunks a range needs (`read(node, version, offset, length)`), and for a paged file only the pages they are in, found by the pages' byte counts. Pages are checked against their digests (and, under CDC, their counts and lengths) and kept in memory (256 per tree); `TreeOptions.pageCache` keeps them elsewhere, like `chunkCache` for sealed chunks.
 * **What to set for large files** (measured in docs/STATS.md §7):
   * **`session: true`** for anything that takes longer than the server's `chunk_grace_secs` to upload, or that may be resumed later: without it, content uploaded before the grace ran out is collected.
@@ -186,6 +186,26 @@ for await (const batch of tree.changes(cursor, { waitMs: 25_000 })) { … }
 * **Duplicate names** are possible, since the server can't see names: `displayNames(children)` gives `foo.txt`, `foo (2).txt`, … in node-id order.
 * **The change feed** yields batches of changed nodes; a batch with `resync: true` means the cursor is too old and the caller must re-read the tree.
 * `verifyChain(ops)` recomputes the tree's operation chain from the operations this client recorded (`TreeOptions.onOp`) and compares it with the server's.
+
+### Share links
+
+```ts
+const link = await shareLink(tree, [dir, file], { ttlSecs: 86_400, label: 'for Carol' });
+const url = `https://zen.example.org/_zen/share.html#${link.fragment}`;    // the viewer comes in 11.0.3b
+// Anyone with the URL, with no account:
+const share = await openShare('https://zen.example.org', url);
+for (const e of share.entries) console.log(e.path, e.meta.type, e.size);
+const bytes = await share.read('docs/notes.txt');
+await session.removeCredential(link.id);                                  // revoke
+```
+
+* **Off by default:** the server needs `[auth] share_links = true` (spec/auth.md §15).
+* **What the link holds:** a 32-byte secret in its fragment, which browsers never send. The server sees only a token derived from it, and the sealed parts it can't open: per entry, its path, its meta and, for a file, its manifest (or, live, its node and file key).
+* **Snapshot (the default):** the files' newest versions now, folders walked, every chunk and page pinned by the server until the link ends, so later edits and deletes don't break it. Pages are checked against the part's manifest, as a member does. At most 1,000 entries.
+* **Live (`mode: 'live'`):** up to 64 files, each read at its newest version as the server lists it. The link can't check that version, so a dishonest server could serve an older one or leave chunks out (it can't forge content). A re-key breaks it with `key_changed`. Use snapshots unless the file must follow edits.
+* **Only files with a file key can be shared** (`fs.setPolicy({fileKeys: true})`, then write the file again): otherwise `no_file_key`.
+* **Ends when** it expires (7 days by default, 365 at most), is revoked (`removeCredential`, listed by `credentials()` with method `share_link`), or the sharer loses read on the fs or leaves the ACL. Its pins are then released.
+* `read` holds the whole file in memory.
 
 ### The local replica (`@zen/fs`)
 
