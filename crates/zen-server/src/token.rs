@@ -57,6 +57,9 @@ pub async fn create(
     if req.label.as_ref().is_some_and(|l| l.len() > MAX_LABEL) {
         return Err(bad_request(format!("a label is at most {MAX_LABEL} bytes")));
     }
+    if let Some(s) = &req.scope {
+        crate::scope::Scope::validate(&st, s)?;
+    }
     let secret = random32();
     let id = token_id(&secret);
     let rec = CredRecord {
@@ -65,6 +68,7 @@ pub async fn create(
         expires_unix: req.expires_unix,
         label: req.label.clone(),
         issued_by: Some(caller.user.to_vec().into()),
+        scope: req.scope.clone(),
         ..Default::default()
     };
     txn_loop!(st.store, None, |t| {
@@ -121,6 +125,10 @@ pub async fn resolve(st: &Shared, bearer: &[u8]) -> ApiResult<Caller> {
                 cred: id,
                 method: METHOD,
                 expires_unix: rec.expires_unix.unwrap_or(u64::MAX),
+                scope: rec
+                    .scope
+                    .as_ref()
+                    .map(|s| std::sync::Arc::new(crate::scope::Scope::parse(s))),
             };
             st.sessions.lock().expect("session lock").insert(
                 id,
@@ -145,6 +153,7 @@ pub async fn resolve(st: &Shared, bearer: &[u8]) -> ApiResult<Caller> {
         method: METHOD,
         session: id,
         acl,
+        scope: info.scope,
     })
 }
 

@@ -409,14 +409,13 @@ pub async fn fs_list(
     caller: Caller,
     Cbor(_): Cbor<Empty>,
 ) -> ApiResult<Cbor<FsList>> {
-    let acl = &caller.acl;
-    let admin = acl.admins.contains(&caller.user);
+    let admin = caller.is_admin();
     let fs = st
         .cfg
         .fs
         .iter()
         .filter_map(|f| {
-            let bits = acl.fs_rights(&caller.user, f.id);
+            let bits = caller.fs_rights(f.id);
             let mut rights = Vec::new();
             if bits & R_READ != 0 {
                 rights.push("read".to_string());
@@ -424,7 +423,7 @@ pub async fn fs_list(
             if bits & R_WRITE != 0 {
                 rights.push("write".to_string());
             }
-            if acl.has_topic_grants(&caller.user, f.id) {
+            if caller.has_topic_grants(f.id) {
                 rights.push("topics".to_string());
             }
             if admin {
@@ -443,7 +442,7 @@ pub async fn header_get(
     Cbor(req): Cbor<HeaderGet>,
 ) -> ApiResult<Cbor<Header>> {
     st.check_fs(req.fs)?;
-    if !caller.is_admin() && caller.acl.fs_rights(&caller.user, req.fs) & R_READ == 0 {
+    if !caller.is_admin() && caller.fs_rights(req.fs) & R_READ == 0 {
         return Err(forbidden("no read right on this fs"));
     }
     let mut t = st.view.begin(None).await?;

@@ -31,6 +31,7 @@ pub mod origin;
 pub mod passkey;
 pub mod password;
 pub mod quota;
+pub mod scope;
 pub mod state;
 pub mod statics;
 pub mod stream;

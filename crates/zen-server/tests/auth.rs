@@ -126,6 +126,7 @@ async fn session_records_carry_the_method() {
         cred: [7; 32],
         method: AuthMethod::Opaque,
         expires_unix: far_future(),
+        scope: None,
     };
     let tok = plant_session(&h, 2, zen_server::auth::encode_session(&info)).await;
     let (status, e) = h
@@ -850,6 +851,7 @@ async fn create_token(h: &Harness, tok: &[u8], user: &User, expires: Option<u64>
         user: user.fp(),
         label: Some("ci bot".into()),
         expires_unix: expires,
+        scope: None,
     };
     h.call("/v1/auth/tokens/create", Some(tok), &req).await
 }
@@ -972,6 +974,7 @@ async fn api_tokens_create_use_revoke_expire() {
             user: bot.fp(),
             label: None,
             expires_unix: None,
+            scope: None,
         },
     )
     .await;
@@ -1032,4 +1035,290 @@ async fn api_tokens_create_use_revoke_expire() {
     h.put_acl(v2, None).await.unwrap();
     let r: R<ReadVersion> = bearer(&h, "/v1/grv", &t.token, &Empty {}).await;
     assert_eq!(code(r).0, 401);
+}
+
+/// The status of a request with an API token: 200, or the error's.
+async fn status<Q: serde::Serialize>(h: &Harness, path: &str, token: &str, req: &Q) -> u16 {
+    match bearer::<_, serde::de::IgnoredAny>(h, path, token, req).await {
+        Ok(_) => 200,
+        Err((s, _)) => s,
+    }
+}
+
+fn scope(grants: Vec<ScopeGrant>, admin: bool) -> TokenScope {
+    TokenScope { grants, admin }
+}
+
+fn sg(fs: u32, topic: Option<Vec<u8>>, rights: &[&str]) -> ScopeGrant {
+    ScopeGrant {
+        fs,
+        topic,
+        rights: rights.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+async fn scoped_token(h: &Harness, tok: &[u8], user: &User, s: TokenScope) -> R<ApiToken> {
+    let req = ApiTokenCreate {
+        user: user.fp(),
+        label: Some("scoped".into()),
+        expires_unix: None,
+        scope: Some(s),
+    };
+    h.call("/v1/auth/tokens/create", Some(tok), &req).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn api_token_scopes() {
+    let h = Harness::start_with(|c| c.auth.api_tokens = true).await;
+    let (admin, bot) = (User::new(1), User::new(2));
+    // Bot: read and write on fs 1, read only on fs 2, every topic right
+    // under prefixes P and Q of fs 1.
+    let (p, q) = (topic(0x50), topic(0x51));
+    let all = ["read", "append", "consume"];
+    let grants = vec![
+        fs_grant(&admin, 1, &["read", "write"]),
+        fs_grant(&admin, 2, &["read", "write"]),
+        fs_grant(&bot, 1, &["read", "write"]),
+        fs_grant(&bot, 2, &["read"]),
+        topic_grant(&bot, 1, &p, &all),
+        topic_grant(&bot, 1, &q, &all),
+    ];
+    let (signed, doc1) = signed_acl(&admin, 1, None, &[&admin], &[&admin, &bot], grants, vec![]);
+    h.put_acl(signed, h.server.claim_token.clone())
+        .await
+        .unwrap();
+    let admin_tok = h.sign_in(&admin).await.unwrap();
+
+    // Validation.
+    for bad in [
+        scope(vec![sg(1, None, &["append"])], false),
+        scope(vec![sg(1, Some(p.clone()), &["write"])], false),
+        scope(vec![sg(9, None, &["read"])], false),
+        scope(vec![sg(1, Some(vec![1; 5]), &["read"])], false),
+        scope(vec![sg(1, None, &[])], false),
+        scope(vec![sg(1, None, &["read"]); 65], false),
+    ] {
+        assert_eq!(code(scoped_token(&h, &admin_tok, &bot, bad).await).0, 400);
+    }
+
+    // Scoped to reading fs 1 and topics under P, and (trying to widen)
+    // writing fs 2, where bot may only read.
+    let s = scope(
+        vec![
+            sg(1, None, &["read"]),
+            sg(1, Some(p.clone()), &["read"]),
+            sg(2, None, &["read", "write"]),
+        ],
+        false,
+    );
+    let t = scoped_token(&h, &admin_tok, &bot, s.clone()).await.unwrap();
+    let tok = t.token.as_str();
+
+    // fs rights: reads in scope, no writes on fs 1, nothing beyond the ACL
+    // on fs 2.
+    let get = |fs| KvGet {
+        fs,
+        keys: vec![ByteBuf::from(vec![1; 16])],
+        read_version: None,
+    };
+    assert_eq!(status(&h, "/v1/kv/get", tok, &get(1)).await, 200);
+    assert_eq!(
+        status(&h, "/v1/fs/tree/list", tok, &TreeList { fs: 1 }).await,
+        200
+    );
+    let hg = |fs| HeaderGet { fs, device: None };
+    assert_eq!(status(&h, "/v1/fs/header/get", tok, &hg(1)).await, 200);
+    let commit = |fs| Commit {
+        commit_id: cid(1),
+        writes: vec![Write {
+            fs,
+            key: vec![1; 16],
+            value: Some(vec![2; 64]),
+        }],
+        ..Default::default()
+    };
+    assert_eq!(status(&h, "/v1/commit", tok, &commit(1)).await, 403);
+    assert_eq!(status(&h, "/v1/kv/get", tok, &get(2)).await, 200);
+    assert_eq!(status(&h, "/v1/commit", tok, &commit(2)).await, 403);
+
+    // Topic rights: read under P only; no append or consume.
+    let read = |t: &[u8]| LogRead {
+        fs: 1,
+        topic: t.to_vec(),
+        after: None,
+        key_token: None,
+        limit: None,
+    };
+    let under_p = [p.clone(), topic(7)].concat();
+    assert_eq!(status(&h, "/v1/log/read", tok, &read(&under_p)).await, 200);
+    assert_eq!(status(&h, "/v1/log/read", tok, &read(&q)).await, 403);
+    let ap = LogAppend {
+        commit_id: cid(2),
+        append: vec![append(&under_p, None, b"x")],
+    };
+    assert_eq!(status(&h, "/v1/log/append", tok, &ap).await, 403);
+    let group = GroupDef {
+        fs: 1,
+        group: b"g".to_vec(),
+        topic: under_p.clone(),
+        mode: Mode::Broadcast,
+        partitions: None,
+        key_token: None,
+        max_inflight: None,
+        max_attempts: None,
+        on_poison: None,
+        start: None,
+    };
+    assert_eq!(status(&h, "/v1/consume/groups", tok, &group).await, 403);
+
+    // On the stream too.
+    let mut ws = connect(&h, tok.as_bytes()).await;
+    for (id, t, ok) in [(1, &q, false), (2, &under_p, true)] {
+        let sub = Frame::Sub {
+            id,
+            fs: 1,
+            topic: Some(t.clone()),
+            prefix: None,
+            after: None,
+        };
+        send(&mut ws, &sub).await;
+        let got = recv(&mut ws).await;
+        if ok {
+            assert_eq!(
+                got,
+                Frame::Ok {
+                    id: Some(id),
+                    conn: None
+                }
+            );
+        } else {
+            assert!(
+                matches!(got, Frame::Err { id: Some(i), code, .. } if i == id && code == "forbidden")
+            );
+        }
+    }
+    drop(ws);
+
+    // "Any right" on an fs: checkpoints. A token scoped to topics alone
+    // has one on fs 1 but none on fs 2.
+    let heads = |fs| CheckpointHeads { fs, devices: None };
+    assert_eq!(
+        status(&h, "/v1/checkpoint/heads", tok, &heads(1)).await,
+        200
+    );
+    let topics_only = scoped_token(
+        &h,
+        &admin_tok,
+        &bot,
+        scope(vec![sg(1, Some(p.clone()), &["read"])], false),
+    )
+    .await
+    .unwrap();
+    let to = topics_only.token.as_str();
+    assert_eq!(status(&h, "/v1/checkpoint/heads", to, &heads(1)).await, 200);
+    assert_eq!(status(&h, "/v1/checkpoint/heads", to, &heads(2)).await, 403);
+    assert_eq!(status(&h, "/v1/kv/get", to, &get(1)).await, 403);
+    // …and one scoped to fs 2 has none on fs 1, though bot holds topic
+    // grants there.
+    let fs2_only = scoped_token(
+        &h,
+        &admin_tok,
+        &bot,
+        scope(vec![sg(2, None, &["read"])], false),
+    )
+    .await
+    .unwrap();
+    let f2 = fs2_only.token.as_str();
+    assert_eq!(status(&h, "/v1/checkpoint/heads", f2, &heads(1)).await, 403);
+    assert_eq!(status(&h, "/v1/checkpoint/heads", f2, &heads(2)).await, 200);
+    let list: FsList = bearer(&h, "/v1/fs/list", f2, &Empty {}).await.unwrap();
+    assert_eq!(list.fs.len(), 1);
+    assert_eq!(
+        (list.fs[0].id, list.fs[0].rights.clone()),
+        (2, vec!["read".to_string()])
+    );
+
+    // The fs list shows the effective rights.
+    let list: FsList = bearer(&h, "/v1/fs/list", tok, &Empty {}).await.unwrap();
+    let rights = |id: u32| {
+        list.fs
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.rights.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(rights(1), ["read", "topics"]);
+    assert_eq!(rights(2), ["read"]);
+    let list: FsList = bearer(&h, "/v1/fs/list", to, &Empty {}).await.unwrap();
+    assert_eq!(list.fs.len(), 1);
+    assert_eq!(list.fs[0].rights, ["topics"]);
+
+    // Identity routes are refused; public reads aren't.
+    let reg = DeviceRegister { cert: vec![0; 8] };
+    assert_eq!(status(&h, "/v1/devices/register", tok, &reg).await, 403);
+    let kem = DeviceKem {
+        device: vec![0; 32],
+        kem: vec![0; 8],
+    };
+    assert_eq!(status(&h, "/v1/devices/kem/put", tok, &kem).await, 403);
+    assert_eq!(status(&h, "/v1/grv", tok, &Empty {}).await, 200);
+
+    // The control: an unscoped token of the same member has its rights.
+    let full = create_token(&h, &admin_tok, &bot, None).await.unwrap();
+    let ft = full.token.as_str();
+    assert_eq!(status(&h, "/v1/commit", ft, &commit(1)).await, 200);
+    assert_eq!(status(&h, "/v1/log/read", ft, &read(&q)).await, 200);
+    assert_eq!(status(&h, "/v1/checkpoint/heads", ft, &heads(2)).await, 200);
+    assert_ne!(status(&h, "/v1/devices/kem/put", ft, &kem).await, 403);
+
+    // Admin: kept only with `admin: true`.
+    let hp = HeaderPut {
+        fs: 1,
+        header: vec![0; 8],
+        expect: None,
+        extras: vec![],
+    };
+    let no_admin = scoped_token(&h, &admin_tok, &admin, scope(vec![], false))
+        .await
+        .unwrap();
+    let na = no_admin.token.as_str();
+    assert_eq!(status(&h, "/v1/admin/status", na, &Empty {}).await, 403);
+    assert_eq!(status(&h, "/v1/fs/header/put", na, &hp).await, 403);
+    assert_eq!(status(&h, "/v1/fs/header/get", na, &hg(1)).await, 403);
+    let list: FsList = bearer(&h, "/v1/fs/list", na, &Empty {}).await.unwrap();
+    assert!(list.fs.is_empty());
+    let with_admin = scoped_token(&h, &admin_tok, &admin, scope(vec![], true))
+        .await
+        .unwrap();
+    let wa = with_admin.token.as_str();
+    assert_eq!(status(&h, "/v1/admin/status", wa, &Empty {}).await, 200);
+    assert_ne!(status(&h, "/v1/fs/header/put", wa, &hp).await, 403);
+    assert_eq!(status(&h, "/v1/fs/header/get", wa, &hg(1)).await, 200);
+    // A non-admin's scope can't make it one.
+    let wannabe = scoped_token(&h, &admin_tok, &bot, scope(vec![], true))
+        .await
+        .unwrap();
+    let wb = wannabe.token.as_str();
+    assert_eq!(status(&h, "/v1/admin/status", wb, &Empty {}).await, 403);
+
+    // Listed with its scope.
+    let list = creds(&h, &admin_tok, Some(&bot)).await.unwrap().credentials;
+    let shown = list.iter().find(|c| c.id == t.id).unwrap();
+    assert_eq!(shown.scope.as_ref(), Some(&s));
+    let shown = list.iter().find(|c| c.id == full.id).unwrap();
+    assert_eq!(shown.scope, None);
+
+    // Removing the member ends every token of theirs, scoped or not.
+    let (v2, _) = signed_acl(
+        &admin,
+        2,
+        Some(&doc1),
+        &[&admin],
+        &[&admin],
+        vec![fs_grant(&admin, 1, &["read", "write"])],
+        vec![],
+    );
+    h.put_acl(v2, None).await.unwrap();
+    assert_eq!(status(&h, "/v1/kv/get", tok, &get(1)).await, 401);
+    assert_eq!(status(&h, "/v1/grv", tok, &Empty {}).await, 401);
 }

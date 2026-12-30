@@ -86,6 +86,9 @@ pub struct CredRecord {
     /// (`opaque`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opaque_ksf: Option<zen_proto::Argon2Params>,
+    /// The scope an API token was issued with (spec/auth.md §9.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<zen_proto::TokenScope>,
 }
 
 impl CredRecord {
@@ -111,6 +114,7 @@ impl CredRecord {
             expires_unix: self.expires_unix,
             label: self.label.clone(),
             last_used_unix: self.last_used_unix,
+            scope: self.scope.clone(),
         }
     }
 }

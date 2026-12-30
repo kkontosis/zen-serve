@@ -34,8 +34,7 @@ const MAX_GET_DEVICES: usize = 1000;
 /// grant (api.md §15.1).
 pub fn require_any_right(st: &Shared, caller: &Caller, fs: u32) -> ApiResult<()> {
     st.check_fs(fs)?;
-    if caller.acl.fs_rights(&caller.user, fs) != 0 || caller.acl.has_topic_grants(&caller.user, fs)
-    {
+    if caller.fs_rights(fs) != 0 || caller.has_topic_grants(fs) {
         Ok(())
     } else {
         Err(forbidden("no right on this fs"))
@@ -246,6 +245,7 @@ pub async fn register(
     caller: Caller,
     Cbor(req): Cbor<DeviceRegister>,
 ) -> ApiResult<Cbor<DeviceRegistered>> {
+    caller.require_unscoped()?;
     let member = caller
         .acl
         .members
@@ -309,6 +309,7 @@ pub async fn kem_put(
     caller: Caller,
     Cbor(req): Cbor<DeviceKem>,
 ) -> ApiResult<Cbor<Empty>> {
+    caller.require_unscoped()?;
     let dev = fp(&req.device, "device")?;
     if req.kem.len() != zen_core::kem::FRODO_EK_LEN {
         return Err(bad_request("a FrodoKEM public key is 15,632 bytes"));

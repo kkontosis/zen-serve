@@ -7,6 +7,7 @@ use crate::error::*;
 use crate::ids::{random32, unix_now};
 use crate::keys;
 use crate::origin::SignedOrigin;
+use crate::scope::Scope;
 use crate::state::{CachedSession, SessionInfo, Shared};
 use crate::txn::txn_loop;
 use axum::extract::{FromRequestParts, State};
@@ -100,12 +101,52 @@ pub struct Caller {
     pub session: [u8; 32],
     /// The ACL the request was authorized against.
     pub acl: Arc<AclState>,
+    /// An API token's scope (auth.md §9.1): the rights below are the
+    /// ACL's AND the scope's. Read rights through the methods, never
+    /// `acl` directly.
+    pub scope: Option<Arc<Scope>>,
 }
 
 impl Caller {
-    /// Whether the user is an admin.
+    /// Whether the user is an admin, and the scope keeps that right.
     pub fn is_admin(&self) -> bool {
-        self.acl.admins.contains(&self.user)
+        self.acl.admins.contains(&self.user) && self.scope.as_ref().is_none_or(|s| s.admin)
+    }
+
+    /// The caller's effective rights on `fs`.
+    pub fn fs_rights(&self, fs: u32) -> u8 {
+        let r = self.acl.fs_rights(&self.user, fs);
+        match &self.scope {
+            Some(s) => r & s.fs_mask(fs),
+            None => r,
+        }
+    }
+
+    /// The caller's effective rights on `topic` (or on every topic under
+    /// it, for a prefix).
+    pub fn topic_rights(&self, fs: u32, topic: &[u8]) -> u8 {
+        let r = self.acl.topic_rights(&self.user, fs, topic);
+        match &self.scope {
+            Some(s) => r & s.topic_mask(fs, topic),
+            None => r,
+        }
+    }
+
+    /// Whether the caller holds a topic grant in `fs` that its scope
+    /// doesn't rule out.
+    pub fn has_topic_grants(&self, fs: u32) -> bool {
+        self.acl.has_topic_grants(&self.user, fs)
+            && self.scope.as_ref().is_none_or(|s| s.has_topics(fs))
+    }
+
+    /// 403 for a scoped API token: routes that set up the member's
+    /// identity (auth.md §9.1).
+    pub fn require_unscoped(&self) -> ApiResult<()> {
+        if self.scope.is_some() {
+            Err(forbidden("a scoped API token can't do this"))
+        } else {
+            Ok(())
+        }
     }
 
     /// 403 unless the caller signed in interactively: API tokens can't
@@ -130,7 +171,7 @@ impl Caller {
 
     /// 403 unless the caller has `right` on `fs`.
     pub fn require_fs(&self, fs: u32, right: u8) -> ApiResult<()> {
-        if self.acl.fs_rights(&self.user, fs) & right == right {
+        if self.fs_rights(fs) & right == right {
             Ok(())
         } else {
             Err(forbidden(if right == R_READ {
@@ -144,7 +185,7 @@ impl Caller {
     /// 403 unless the caller has `right` on `topic` (or on every topic
     /// under it, for a prefix).
     pub fn require_topic(&self, fs: u32, topic: &[u8], right: u8) -> ApiResult<()> {
-        if self.acl.topic_rights(&self.user, fs, topic) & right == right {
+        if self.topic_rights(fs, topic) & right == right {
             Ok(())
         } else {
             Err(forbidden("no right on this topic"))
@@ -185,6 +226,7 @@ fn decode_session(v: &[u8]) -> Option<SessionInfo> {
         cred: v[32..64].try_into().expect("32"),
         method,
         expires_unix: u64::from_be_bytes(v[64..72].try_into().expect("8")),
+        scope: None,
     })
 }
 
@@ -278,6 +320,7 @@ pub async fn resolve(st: &Shared, token: &[u8]) -> ApiResult<Caller> {
         method: s.method,
         session: hash,
         acl,
+        scope: None,
     })
 }
 
@@ -455,6 +498,7 @@ pub async fn issue_session(
         cred,
         method,
         expires_unix: unix_now() + ttl,
+        scope: None,
     };
     let hash = token_hash(&token);
     // Idempotent: a retry after an unknown result finds its own session.

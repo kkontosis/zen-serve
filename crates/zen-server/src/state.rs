@@ -22,6 +22,9 @@ pub struct SessionInfo {
     pub method: AuthMethod,
     /// Expiry, unix seconds.
     pub expires_unix: u64,
+    /// An API token's scope (spec/auth.md §9.1); `None` for sessions and
+    /// unscoped tokens.
+    pub scope: Option<Arc<crate::scope::Scope>>,
 }
 
 /// A session as cached by this node.
