@@ -40,6 +40,10 @@ wire_fns! {
     zen_proto::Credentials => "Credentials", encode_credentials, decode_credentials, "encodeCredentials", "decodeCredentials";
     zen_proto::ApiTokenCreate => "ApiTokenCreate", encode_api_token_create, decode_api_token_create, "encodeApiTokenCreate", "decodeApiTokenCreate";
     zen_proto::ApiToken => "ApiToken", encode_api_token, decode_api_token, "encodeApiToken", "decodeApiToken";
+    zen_proto::ShareCreate => "ShareCreate", encode_share_create, decode_share_create, "encodeShareCreate", "decodeShareCreate";
+    zen_proto::ShareCreated => "ShareCreated", encode_share_created, decode_share_created, "encodeShareCreated", "decodeShareCreated";
+    zen_proto::ShareGet => "ShareGet", encode_share_get, decode_share_get, "encodeShareGet", "decodeShareGet";
+    zen_proto::Share => "Share", encode_share, decode_share, "encodeShare", "decodeShare";
     zen_proto::AclPut => "AclPut", encode_acl_put, decode_acl_put, "encodeAclPut", "decodeAclPut";
     zen_proto::AclVersion => "AclVersion", encode_acl_version, decode_acl_version, "encodeAclVersion", "decodeAclVersion";
     zen_proto::AclGet => "AclGet", encode_acl_get, decode_acl_get, "encodeAclGet", "decodeAclGet";

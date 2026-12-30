@@ -82,7 +82,7 @@ pub struct NodeMeta {
     pub xattrs: Vec<u8>,
 }
 
-fn check_name(name: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 255 || name.contains(['/', '\0']) {
         Err(Error::Param)
     } else {

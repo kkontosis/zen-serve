@@ -24,6 +24,7 @@ pub mod opaque;
 pub mod pwkey;
 pub mod rng;
 pub mod seal;
+pub mod share;
 pub mod sig;
 pub mod suite;
 pub mod svc;

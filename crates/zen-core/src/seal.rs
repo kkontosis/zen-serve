@@ -9,7 +9,7 @@
 //!                           4–6 = filesystem meta, manifest, chunk,
 //!                           7 = CRDT value, 8 = local record,
 //!                           9 = svc state, 10 = svc output key,
-//!                           11 = device checkpoint)
+//!                           11 = device checkpoint, 12 = share part)
 //!   3    1  reserved       (= 0)
 //!   4    4  key_epoch      (u32 BE)
 //!   8   24  nonce          (random per seal)
@@ -61,6 +61,8 @@ pub enum Kind {
     SvcKey = 10,
     /// A device checkpoint (spec/formats.md §14), sealed in [`crate::integrity`].
     Checkpoint = 11,
+    /// A share link's part (spec/formats.md §15), sealed in [`crate::share`].
+    SharePart = 12,
 }
 
 fn header(kind: Kind, epoch: u32, nonce: &[u8; 24]) -> [u8; HEADER_LEN] {
@@ -160,6 +162,7 @@ pub fn peek(sealed: &[u8]) -> Result<(Kind, u32)> {
         9 => Kind::SvcState,
         10 => Kind::SvcKey,
         11 => Kind::Checkpoint,
+        12 => Kind::SharePart,
         _ => return Err(Error::Format),
     };
     Ok((

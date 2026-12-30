@@ -827,3 +827,22 @@ fn blk_vectors_verify_from_files() {
     assert_eq!(prev.to_vec(), hx(&v["records"][1]["hash"]));
     assert_eq!(v["records"][1]["root"], v["root"]);
 }
+
+#[test]
+fn share_vectors_open_from_files() {
+    use zen_core::share::{self, Part, ShareKeys};
+    let v = load("share.json");
+    let secret: [u8; 32] = hx(&v["secret"]).try_into().unwrap();
+    let keys = ShareKeys::derive(&secret);
+    assert_eq!(keys.token.to_vec(), hx(&v["token"]));
+    let fs = v["fs"].as_u64().unwrap() as u32;
+    let n = v["n"].as_u64().unwrap() as u32;
+    for p in v["parts"].as_array().unwrap() {
+        let i = p["index"].as_u64().unwrap() as u32;
+        let sealed = hx(&p["sealed"]);
+        let part = share::open_part(&keys, fs, i, n, &sealed).unwrap();
+        assert_eq!(part, Part::decode(&hx(&p["plaintext"])).unwrap());
+        assert_eq!(part.encode().unwrap(), hx(&p["plaintext"]));
+        assert!(share::open_part(&keys, fs, (i + 1) % n, n, &sealed).is_err());
+    }
+}
