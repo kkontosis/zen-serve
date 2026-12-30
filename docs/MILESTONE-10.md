@@ -761,6 +761,28 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     5. **A wrong claim in the spec:** git.md §10 and TD-GIT-REF-POLICY said the local server and the handlers enforce a repo's ref rules. There are none: they run `receive-pack` with git's defaults. Corrected in `spec:` 2d91e29; TD-GIT-REF-POLICY now says what a rules table would take.
   * **`docs:`:** GIT.md (a new opening section "Which way in": the three ways side by side, what each trusts, the post-quantum status of each; §8 costs from the release bench; a troubleshooting line); STATS §5.8 (the bench, three tables, the reading; the earlier debug-server figures kept, labelled); OPS §9 (four pitfalls); TECH_DEBT (TD-SVC-THROUGHPUT new, TD-MEMORY's git line, TD-GIT-SCOPE read and unchanged); CLIENT.md's link; README and DESIGN-3 §6 item 10 done; the Outcome below; this log.
   * **CI:** dispatch run 52638189957 (`files_gib` 1, since only the git bench's figures are wanted) runs `files-bench` on 36b1597.
+  * Committed 94d250d (`docs:`) and pushed; PR #93's description covers the step. **CI green on both runs of 94d250d;** PR #93 mergeable (clean). The 23:55 check-in found nothing to act on.
+  * **The `files-bench` dispatch passed** (run 52638189957, job 162893055090; git 2.56.1; one run of three). On CI's runner:
+
+    | | This repo (654 commits, 6.0 MB): push / clone / push 10 / fetch | Synthetic (89 MB): push / clone / push 10 / fetch |
+    |---|---|---|
+    | plain git | 0.25 / 0.23 / 0.02 / 0.02 s | 0.69 / 0.71 / 0.02 / 0.02 s |
+    | `git-remote-zen` | 1.19 / 0.74 / 0.50 / 0.26 s | 3.27 / 2.12 / 0.52 / 0.27 s |
+    | `zen-git serve`, SSH | 1.16 / 0.45 / 0.42 / 0.15 s | 4.00 / 1.08 / 0.42 / 0.15 s |
+    | `zen-git serve`, HTTP | 1.02 / 0.28 / 0.33 / 0.06 s | 3.19 / 0.84 / 0.35 / 0.06 s |
+    | `zen-git relay` | 2.10 / 0.64 / 0.53 / 0.27 s | 21.4 / 4.91 / 0.53 / 0.27 s |
+
+    Peak RSS there: the helper 99–201 MB, the hook 142–211 MB, the local server 114–158 MB, the handler 150–189 MB, zen-serve up to 404 MB. These go into STATS §5.8 with the next commit.
+  * **The user chose to fix the relay's throughput here** ("Fix it here"), not to leave it as debt.
+  * **Profiled** (a temporary timer in `serve()`'s step, reverted after; the synthetic push through one handler):
+    * At `window = 1048576`: 3,400 steps of 26 KB on average (median 33 KB). Each step takes 5.4 ms, about 4 of them the commit; the handler's own work is under 1 ms. Between steps, 4 ms waiting for input.
+    * At `window = 16777216`: about 1 MB of input waits at every step, and the steps still take **25 KB** each. So the window isn't the limit.
+    * **The cause: the SSH engine reads at most 32 KiB of unread channel data per step** (`UNREAD_MAX`, svc.md §7.2), because unread data is kept in the sealed state, and a state is at most `max_value_bytes` (90,000). The handler consumes it, and the engine reads nothing more until the next step, a commit later. So a relayed SSH connection moves at most 32 KiB per commit: about 3 MB/s, whatever the window.
+    * A trial with the bound at 256 KiB broke the push (the relay disconnected: unread data past the state's limit). Reverted, and the wasm rebuilt.
+  * **The fix:** planned below ("Step 10.9b in detail"). **Approving it is the "go" for its implementation.**
+  * **Approved** (the user, after a worker restart). Implementation started: the `spec:` commit first, with this file copied to `docs/MILESTONE-10.md`.
+  * **`spec:` 47688db** (svc.md §7.2, "Reading on within a step"), pushed. **The user asked whether to compact: yes.**
+  * **After compacting, on the user's "go":** the code of "Step 10.9b in detail", in order: zen-svc's `read_on` and its Rust tests; zen-svc-wasm's `readOn`; `@zen/svc`'s `Step` and `Channel.ack`; `GitChannel`'s write loop; the TS tests; the four negative controls; the measurements; the docs (with the CI runner's table above into STATS §5.8). The working tree is clean; the earlier trial (UNREAD_MAX at 256 KiB) and the step timer were reverted, and the wasm and the zen-git bundle rebuilt from the clean sources. The profile's helper scripts are in the scratchpad (`gbtab.py`, `profsum.py`, `keytally/`).
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -2204,6 +2226,67 @@ The last step of the milestone. It adds no feature. It measures the three ways i
 * **About 100 MB for the synthetic repo,** here and on CI.
 * **Plain `file://` git as the baseline,** not a stock sshd or `git daemon`.
 * **A fault found by the bench** is the user's choice: fixed here, or recorded as debt.
+
+## Step 10.9b in detail: a relayed SSH step reads on as its data is consumed
+
+**Context:** the git bench found the relay pushes at about 3 MB/s (21–38 s for an 89 MB pack, against 3–8 s through the other ways in). The profile above places the limit in the SSH engine: one step reads at most 32 KiB of channel data, since what it leaves unread goes into the sealed state, and each step costs a commit (about 5 ms). The fix lets a step read on through the input it already has, as the application consumes data, so the state stays as small as now. It applies to every relayed SSH service (and to `listen()`), not only git. TLS has the same bound at 16 KiB (§7.1); it stays as it is and in TD-SVC-THROUGHPUT.
+
+**The rule** (svc.md §7.2, "Unread channel data", a `spec:` commit): during a step, when the application consumes a channel's data, the engine reads on through the rest of the step's input. It reads only `CHANNEL_DATA` packets, within the same 32 KiB bound of unread data, and stops before any other message, or while a key exchange or a login question is pending. What it stops before is read by the next step, as now. The step's ack is everything read, so a step that runs again reads the same packets again, and the state is unchanged in form and bound.
+
+### Code
+
+* **zen-svc** (`crates/zen-svc/src/ssh/mod.rs`):
+  * `read(buf, now)` gains a data-only mode. In it, each next packet is opened on a clone of `self.rx` (as `scan_ahead` does), and kept (the clone becomes `self.rx`, then `packet()`) only if it is `MSG_CHANNEL_DATA` (94) and fits the unread bound. Otherwise reading stops, without a second decryption of what it keeps.
+  * `pub fn read_on(&mut self, buf: &[u8], now: u64) -> Progress`: nothing while `kex`, `auth.ask` or held replies are pending, or after the end; else the data-only read, the rekey check `input()` makes, and the output. Its events are only `Data`.
+* **zen-svc-wasm** (`crates/zen-svc-wasm/src/ssh.rs`): `SshConn.readOn(buf, now)`, returning an `SshProgress`.
+* **`@zen/svc`** (`packages/svc/src/ssh.ts`):
+  * `SshPrepared` keeps the step's input.
+  * `Step` tracks how far it has read (`p.consumed` plus what it reads on) and whether reading stopped with input left (`held`).
+  * `Channel.ack(n)`: after the engine's `consume`, when that channel has nothing unread, the step reads on (`c.readOn(input.subarray(at), now)`). Its output joins the step's, and every channel view's unread count is refreshed (its cached data dropped).
+  * `finish()`: `inAck` is everything read. `again()` uses the last read's `held`.
+  * `SshChannel.ack`'s doc: after an ack, `data` may hold more.
+* **`@zen/git`** (`packages/git/src/channel.ts`): `GitChannel.step` writes to git's stdin in a loop, while data is there and the stdin's `writableLength` is under 1 MiB, rather than stopping at the first `write()` that returns false (Node's pipe buffer is 16 KiB). Past that, it waits for `drain` and a wake, as now.
+
+### Tests
+
+* **Rust** (`crates/zen-svc/tests/ssh.rs`, the crate's test client):
+  1. 1 MiB sent on one channel at once (a channel window to fit): one `input()`, then `consume` and `read_on` in turn, reads all of it in one engine. The bytes are the client's, and the consumed count is all the input.
+  2. Data, then the channel's EOF, then a second channel's open: `read_on` stops before the EOF. The channel isn't at EOF until the next `input()`, which reads it and reports its event.
+  3. A state taken between two `read_on`s restores, and continues the same.
+  4. During a key exchange (the server's rekey), `read_on` reads nothing.
+* **TypeScript:**
+  * `packages/svc/test/local.test.ts`: OpenSSH `cat` of 8 MiB with a handler that acks all it is given. The steps' count is checked to be under a bound (the 32 KiB rule needs at least 256), and the SHA-256 matches.
+  * `packages/git/test/channel.test.ts`: the fake channel reads on as it is acked, and a 2 MB transfer through `cat` takes a few steps, not one per 32 KiB.
+* **Unchanged and run:** `apps/echo` (its SSH takeover tests, with two kills mid-`cat`), `packages/svc`, `packages/git` (the relay's takeover tests), `cargo test -p zen-svc` (OpenSSH 9.6), and `openssh_pq` against 10.6p1 here.
+* **Negative controls,** each run once and restored, each failing its test:
+  1. `read_on` taking any packet: Rust test 2
+  2. `inAck` without what was read on: the 8 MiB `cat`'s SHA-256 (bytes read twice)
+  3. `ack` not reading on: the steps' bound in `local.test.ts`
+  4. `GitChannel` stopping at the first false `write()`: `channel.test.ts`'s steps
+
+### Measured
+
+* The relay alone on the synthetic repo at `window` 1, 4 and 16 MiB, then the whole bench once.
+* `apps/echo`'s bench (STATS §5.5: the SSH `cat` at 2.7 MB/s), once.
+* One `files-bench` dispatch.
+
+### Docs
+
+* STATS §5.8: the CI runner's figures (above), and the relay's new figures with the earlier ones; §5.5's SSH line.
+* GIT.md §7.1 and §8: the relay's costs and its `window` advice. OPS §9: the relay's throughput line.
+* TECH_DEBT TD-SVC-THROUGHPUT: what the fix did and what remains (the commit per step, TLS's bound).
+* The Outcome and this log, then `cp` to `docs/MILESTONE-10.md`.
+
+### Verification
+
+* fmt; clippy `-D warnings` on zen-svc (default and `--all-features`) and zen-svc-wasm (host and wasm32); `cargo test -p zen-svc` 3×.
+* `scripts/build-wasm.sh`; `npm run check`; `npx vitest run packages/svc packages/git apps/echo` 3×.
+* CI green on both runs; PR #93's description updated.
+
+**Defaults chosen (overridable):**
+* **Data packets only,** and the 32 KiB bound kept, so the state's form and limit don't change.
+* **No new limit per step:** a step reads at most the input it has, which the service's `window` bounds.
+* **The channel window's formula stays** (svc.md §7.2); GIT.md suggests a larger `window` if the measurements show it helps.
 
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
