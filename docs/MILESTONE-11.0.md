@@ -80,6 +80,7 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Mutations,** each caught by `api_token_scopes`: the scope ignored in `require_fs`, `require_topic`, `is_admin`, `has_topic_grants`, `require_any_right`, `fs/list`, `header/get`; `require_unscoped` a no-op.
   * **Changed from the plan:** no `TokenScope` re-export from `@zen/client`. Wire types come from `@zen/wasm`, as for every other request.
   * **Checks:** `npm run check`, clippy, fmt, the server auth suite (19) and the client auth test (9) pass locally.
+  * **CI green on both runs of 9cccd97** (push 52832481040, pull_request 52832516218): client, devices, fdb, pure-rust and rust succeeded; the bench and openssh jobs were skipped. **Merged** as PR #96 (e73b8af).
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
