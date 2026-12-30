@@ -492,6 +492,15 @@ impl UnlockedFs {
         &self,
         mut slots: impl FnMut(&FsKeys) -> Result<Vec<Vec<u8>>>,
     ) -> Result<UnlockedFs> {
+        self.rotate_with(|k, _| slots(k)).await
+    }
+
+    /// [`UnlockedFs::rotate`], with `slots` also given the old slots, read
+    /// with the header it replaces (a retried edit reads them again).
+    pub async fn rotate_with(
+        &self,
+        mut slots: impl FnMut(&FsKeys, &[Vec<u8>]) -> Result<Vec<Vec<u8>>>,
+    ) -> Result<UnlockedFs> {
         let current = self.seal_keys()?;
         let mut next: Option<FsKeys> = None;
         self.edit_header(|h| {
@@ -499,8 +508,8 @@ impl UnlockedFs {
                 return Err(Error::local("stale_slot", "rotate from the current epoch"));
             }
             let k = h.rotate(&current, &mut OsRng)?;
-            h.slots.clear();
-            for s in slots(&k)? {
+            let old = std::mem::take(&mut h.slots);
+            for s in slots(&k, &old)? {
                 h.add_slot(s)?;
             }
             next = Some(k);

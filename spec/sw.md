@@ -186,7 +186,7 @@ The worker signs in as a **device of the member**, registered in the signed ACL 
 
 **On every start** (the browser stops idle workers and starts them on the next request): the worker initialises the wasm, then `vault.signIn` (the device), `vault.unlock(fs, {local})` for each mounted fs, and, on the first request for a mount, `openReplica` for its tree (one replica per tree, shared by the mounts that name it), with `pendingBytes` of 8 MiB: a viewer mostly reads, and a replica's reads hold up to `pendingBytes` of fetched content waiting to be written (OPS.md §6). Requests wait for that start (up to 15 s, §7). A start that fails (`locked`, `offline`) is tried again on the next request. Offline, `signIn` and `unlock` succeed from what the vault and the kept header hold (CLIENT.md §10), and the replica serves what it keeps.
 
-**Revoking:** an admin removes the device's certificate from the ACL, and a member removes its keyslots. Clearing the content origin's site data removes the device and the replica from that browser.
+**Revoking:** an admin removes the device's certificate from the ACL, and a member removes its keyslots. A worker leaves with its member: removing the member (auth.md §14) drops its certificate and its slots. Clearing the content origin's site data removes the device and the replica from that browser.
 
 **What the device can do:** it has its member's rights (rights belong to members, not devices). Nothing on the content origin can use it but the worker, since no other script runs there (§4).
 

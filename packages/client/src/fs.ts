@@ -672,8 +672,11 @@ export class UnlockedFs {
    * Rotate to a new epoch (revocation, formats.md §12): every old slot is
    * removed and `slots` makes the new ones for the new keys. Returns the fs
    * unlocked at the new epoch. Old data stays readable through the chain.
+   * `slots` also gets the old slots, read with the header it replaces.
    */
-  async rotate(slots: (keys: FsKeys) => Uint8Array[] | Promise<Uint8Array[]>): Promise<UnlockedFs> {
+  async rotate(
+    slots: (keys: FsKeys, old: Uint8Array[]) => Uint8Array[] | Promise<Uint8Array[]>,
+  ): Promise<UnlockedFs> {
     let next: FsKeys | undefined;
     await this.editHeader(async (h) => {
       next?.free();
@@ -681,8 +684,9 @@ export class UnlockedFs {
         throw new ZenError(0, 'stale_slot', 'rotate from the current epoch');
       }
       next = h.rotate(this.keys);
-      for (const s of h.slots()) h.removeSlot(zw.slotInfo(s).slotId);
-      for (const s of await slots(next)) h.addSlot(s);
+      const old = h.slots();
+      for (const s of old) h.removeSlot(zw.slotInfo(s).slotId);
+      for (const s of await slots(next, old)) h.addSlot(s);
       return true;
     });
     return new UnlockedFs(this.fs, next!, this.stored);

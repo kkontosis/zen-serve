@@ -54,6 +54,19 @@ const session = await client.signInPassword('alice', 'correct horse');
 
 `session.acl.head()` fetches the signed chain and verifies it (formats.md §9.3): each version names the previous one's hash and is signed by one of its admins. The client pins the newest version it verified and refuses a chain that doesn't extend it. `session.acl.update(adminIdentity, (doc) => { … })` signs and sends the next version, retrying on a concurrent change. Each version is a trust root: its signature has a third half, SLH-DSA-SHAKE-128s (formats.md §7.3), so an update takes about 1 s more to sign in the browser, and the identity's first trust-root signature (or its first `publicIdentity`) about 0.1 s more to make its SLH-DSA key. Only a user identity (`zw.SigningIdentity.fromSeed`, 2,018 B public) signs one; a device's signing half (1,986 B) can't.
 
+**Removing a member** (auth.md §14) is one call by an admin's session:
+
+```ts
+const r = await session.removeMember(bobFp, { signer: adminIdentity, fs: [fs1, fs2] });
+// r.acl: the new head; r.rotated[i]: {fs, epoch, kept, dropped, lost, unlocked}; r.unrotated: fs ids
+```
+
+* The ACL change comes first: the member's entry (and every device certificate in it, a service worker's included), their grants and their admin right go, and the server deletes their credentials and ends their sessions at once.
+* Then each fs in `fs` (unlocked at its current epoch) is rotated. Device slots of the remaining members' devices are made again for the new epoch, whether their certificates are in the ACL or the registry. The member's own slots are **dropped**. Passphrase, recovery and other members' passkey and OPAQUE slots are **lost**: only their holders can make them again, and a shared passphrase may be known to the member. `extraSlots(fs, keys)` adds slots of your own, such as the admin's passphrase.
+* Use each report's `unlocked`: the handles passed in are stale. `unrotated` lists the fs the member had grants on that you didn't pass; their later writes stay readable to the member's old keys.
+* With file keys on, set `rekeyAfterRotate: 'eager'` (§8) if the member may have kept chunks or file keys, so each file's next version gets a fresh key.
+* What a removed member keeps (old epochs, old file keys, the naming key): auth.md §14. The Rust client's `Session::remove_member` does the same.
+
 ## 4. Unlocking a filesystem
 
 Data keys live in the fs header's keyslots (formats.md §6, §12). The header is opaque to the server.
@@ -69,7 +82,7 @@ const fs = await session.fs(1).unlock({ passphrase: 'open sesame' });
   * `addDevice(devicePublic)` needs the device's FrodoKEM key, which the device publishes at its first sign-in (`signInDevice`) or enrollment (`enrollDevice`), and which `addDevice` fetches. Before that it fails with `no_kem`. A device approved elsewhere that hasn't signed in yet sends its key with its public key (`device.frodoPublic`), and the approver passes it: `addDevice(devicePublic, kem)`, after `session.putDeviceKem(fp, kem)` so later admins find it. The service worker's enrollment (§14) does this.
   * `zw.createDeviceSlot(keys, devicePublic, kem)` takes the key too (`session.deviceKems([devicePublic])` fetches them).
   * `unlock({device})` fetches that device's extras with the header, and `unlock(how, {local})` keeps them with the offline copy. A server that withholds or alters them makes the unlock fail with `no_extra`, which is a denial of service, as dropping the slot is.
-* **Rotation** (`fs.rotate(keys => [new slots])`) starts a new epoch, removes every old slot and adds the new ones. Data sealed under older epochs stays readable through the epoch chain. A handle unlocked by a slot of an older epoch reads, but refuses to seal (`stale_slot`).
+* **Rotation** (`fs.rotate((keys, old) => [new slots])`, with the old slots for reference) starts a new epoch, removes every old slot and adds the new ones. `removeMember` (§3) makes the new slots for you. Data sealed under older epochs stays readable through the epoch chain. A handle unlocked by a slot of an older epoch reads, but refuses to seal (`stale_slot`).
 * `fs.close()` zeroizes the keys; using them afterwards throws `closed`. Keys and secrets live in WASM memory behind handles; free handles you created yourself (`.free()`).
 * **Offline.** `unlock(how, {local})` keeps the header on a local store (§10) and unlocks from it when the server can't be reached. The store can't have the fs layer (it needs the keys being unlocked): an app that wants the fs layer for its data uses two `sealedStore`s over one backend. `fs(1).forget(local)` deletes the kept header at sign-out. Offline, sign in by resuming the session the app kept (`client.resume(token)`); a resumed session holds no unlock material, so pass it to `unlock` explicitly.
 

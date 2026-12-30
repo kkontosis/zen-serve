@@ -79,6 +79,13 @@ export {
   type TopicEvent,
 } from './log.js';
 export {
+  type RemoveMemberOptions,
+  type RemoveMemberReport,
+  type RotationReport,
+  removeMember,
+  type SlotReport,
+} from './members.js';
+export {
   type Authenticator,
   browserAuthenticator,
   type CreateRequest,

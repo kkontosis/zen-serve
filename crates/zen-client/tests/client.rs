@@ -470,3 +470,92 @@ async fn claim_over(srv: &Server, admin: &DeviceKey, opts: ClientOptions) {
         .await
         .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remove_member_cuts_off_and_rotates() {
+    let srv = Server::start().await;
+    let (admin, bob, carol, carol2) = (key(1), key(2), key(3), second_key(3));
+    srv.claim(&admin, &[&bob, &carol, &carol2]).await;
+    let a = srv.session(&admin).await;
+    let b = srv.session(&bob).await;
+    let c = srv.session(&carol).await;
+    // Signing in publishes carol's second device's FrodoKEM key.
+    srv.session(&carol2).await;
+    let pubs = [
+        admin.public(),
+        bob.public(),
+        carol.public(),
+        carol2.public(),
+    ];
+    let u = a.fs(1).init_for(&pubs, false).await.unwrap();
+    let k = u.key(&["before"]);
+    u.set(&k, b"old epoch").await.unwrap();
+    let ub = b.fs(1).unlock_device(&bob.device).await.unwrap();
+    assert_eq!(ub.get(&k).await.unwrap().unwrap().value, b"old epoch");
+
+    // Refusals: the caller itself, and a non-member.
+    let e = a
+        .remove_member(&admin.user_fp(), &admin.identity, &[], None)
+        .await
+        .err()
+        .unwrap();
+    assert!(e.is("self"), "{e}");
+    let e = a
+        .remove_member(&key(9).user_fp(), &admin.identity, &[], None)
+        .await
+        .err()
+        .unwrap();
+    assert!(e.is("not_found"), "{e}");
+
+    let r = a
+        .remove_member(&bob.user_fp(), &admin.identity, &[&u], None)
+        .await
+        .unwrap();
+    assert!(r.acl.member(&bob.user_fp()).is_none());
+    assert!(r.acl.doc.grants.iter().all(|g| g.subject != bob.user_fp()));
+    assert_eq!(r.unrotated, vec![2]);
+    let rot = &r.rotated[0];
+    assert_eq!(rot.epoch, 1);
+    let fps = |xs: &[zen_client::SlotReport]| {
+        let mut v: Vec<[u8; 32]> = xs.iter().map(|s| s.device.unwrap()).collect();
+        v.sort();
+        v
+    };
+    let mut kept = vec![
+        admin.public().fingerprint(),
+        carol.public().fingerprint(),
+        carol2.public().fingerprint(),
+    ];
+    kept.sort();
+    assert_eq!(fps(&rot.kept), kept);
+    assert_eq!(fps(&rot.dropped), vec![bob.public().fingerprint()]);
+    assert!(rot.lost.is_empty());
+
+    // Bob is out; carol's devices open the new epoch.
+    let e = ub.get(&k).await.err().unwrap();
+    assert_eq!(e.status(), 401, "{e}");
+    let e = srv.client().sign_in_device(&bob).await.err().unwrap();
+    assert_eq!(e.status(), 401, "{e}");
+    let k2 = rot.unlocked.key(&["after"]);
+    rot.unlocked.set(&k2, b"new epoch").await.unwrap();
+    for d in [&carol.device, &carol2.device] {
+        let uc = c.fs(1).unlock_device(d).await.unwrap();
+        assert_eq!(uc.keys().epoch, 1);
+        assert_eq!(uc.get(&k).await.unwrap().unwrap().value, b"old epoch");
+        assert_eq!(uc.get(&k2).await.unwrap().unwrap().value, b"new epoch");
+    }
+    // Bob's old keys don't open what came after.
+    let got: zen_proto::KvItems = a
+        .call(
+            "/v1/kv/get",
+            &zen_proto::KvGet {
+                fs: 1,
+                keys: vec![zen_proto::ByteBuf::from(k2.clone())],
+                read_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    let raw = got.items[0].value.clone().unwrap();
+    assert!(zen_core::seal::open_value(&ub.keys(), &k2, &raw).is_err());
+}
