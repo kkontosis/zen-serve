@@ -247,7 +247,7 @@ Reading it:
 |---|---|
 | raw mirror, 20 MB each way | 5.6 |
 | TLS mirror, 20 MB each way | 2.5 |
-| SSH `cat`, 20 MB each way | 2.7 |
+| SSH `cat`, 20 MB each way | 2.7 (2.3–2.7 in milestone 10, three runs) |
 | IMAP `FETCH BODY.PEEK[]` of a 9.6 MB message (output only) | 11.3 |
 
 | Takeover (raw echo, a line every 5 ms, the holder SIGKILLed, a successor already running, lease TTL 1 s) | ms |
@@ -262,7 +262,7 @@ Reading it:
 
 Reading it:
 * **A step is a few round trips.** A line goes from the socket into storage (a commit), is pushed to the handler, runs in a step (the handler's transaction, a commit), and with `resume: true` its output is released by a reveal (an HTTP request) before the server writes it. `resume: false` skips the reveal and saves about 2 ms. The layers add their engines' work: TLS about half a millisecond, SSH two. `tcp-auth` adds the WebSocket hop.
-* **Throughput** is one step in flight per connection, each taking what input arrived since the last one (at most `window`). TLS and SSH halve it: their engines run in WASM, and each step restores the engine from its sealed state. A large IMAP FETCH writes 256 KiB a step without waiting for input, which is why it is faster than the mirrors.
+* **Throughput** is one step in flight per connection, each taking what input arrived since the last one (at most `window`). TLS and SSH halve it: their engines run in WASM, and each step restores the engine from its sealed state. The SSH `cat` is bound by its channel window, about 98 KB at `window = 1048576`, since each window adjust waits on a commit; milestone 10's reading on within a step (svc.md §7.2) left it unchanged at that window, and roughly doubled a git push's rate at 4 and 16 MiB (§5.8). A large IMAP FETCH writes 256 KiB a step without waiting for input, which is why it is faster than the mirrors.
 * **The takeover pause** is the lease's TTL plus a claim: the successor claims within a few milliseconds of the lease lapsing, and the peer sees a pause, not an error. A shorter TTL takes over faster and renews more often (every second by default).
 * **A key exchange** costs the engine 0.2 to 1.4 ms in Rust and 2.5 to 8 ms through the WASM in Node (the table below). The post-quantum key exchanges and the hybrid host key are a few milliseconds per connection and rekey, against a step latency near 20 ms.
 * **An idle connection** costs the server a task, its socket and buffers (the input reader keeps a 32 KiB buffer), and its records in storage; the handler keeps its keys and cursors. It costs no steps: nothing runs until input or a wake-up comes.
@@ -366,12 +366,32 @@ Reading it:
 * **The helper costs about a second per command over plain git:** Node with the client's wasm, a sign-in and a sync before git runs. A push starts it twice (the hook), so a 10-commit push takes 0.8–0.9 s against plain git's 40 ms. Its clones run at 2.4–3.5× plain git's, the pack downloaded and `index-pack --strict` run on it before `upload-pack`.
 * **The local server's HTTP clone is near plain git's** on the large repo (1.6–1.8 s against 1.7–1.8 s): its mirror is synced and `git http-backend` packs straight from it. SSH costs 1.1–1.3× HTTP there.
 * **Pushes cost about the same through every local path** (the hook cuts, uploads and commits the pack), 4–5× plain git on both repos.
-* **The relay moves about 3 MB/s per connection,** as relayed services do (§5.5: 2.7 MB/s for an SSH `cat` in milestone 5.5). Every SSH step is a zen-db transaction carrying what arrived since the last one, and each SSH channel's window is about 98 KB at `window = 1048576` (svc.md §7.2), so a large push is a few thousand steps. One run each at `window = 16777216` (the channel window about 1.6 MB): the synthetic push took 23 s against 31 s, and the clone 7.8 s against 7.2 s. Small fetches and pushes cost about what the helper's do. TECH_DEBT TD-SVC-THROUGHPUT.
+* **The relay moved about 3 MB/s per connection** in these runs, as relayed services do (§5.5: 2.7 MB/s for an SSH `cat` in milestone 5.5). Every SSH step is a zen-db transaction, and a step read at most 32 KiB of channel data, so a large push was a few thousand steps; at `window = 16777216` it still took 23 s. Step 10.9b's fix and its figures are below. Small fetches and pushes cost about what the helper's do. TECH_DEBT TD-SVC-THROUGHPUT.
 * **The hook and a clone's helper grow with the pack:** +60 to +70 MB for 89 MB over 4.6 MB. Both stream the pack to and from files, so what grows (the upload and download pipelines, or wasm memory, which never shrinks) isn't separated yet (TD-MEMORY).
 * **zen-serve grows to its page cache** (`[storage] cache_bytes`, 256 MiB) plus about 130 MB: every pack written passes through redb's cache (spec/OPS.md §6).
 * **The relay's store grows more** than the others' (+16 MB on this repository, +42 MB on the large one, per push and clone), though the live data is the same: a key tally of the store after a relayed run and after a helper run gave 15.1 and 15.0 MB. The relay writes each connection's input and output to the store and clears them once acked and written (keyspace.md §3.9), and redb keeps the freed pages in its file and reuses them: over four relayed runs of the large repo the file grew 11, 12, 12 and then 0.4 MB.
 
-On CI's runner (the `files-bench` job, by hand): see below, once its dispatch run has finished.
+**The relay after step 10.9b.** An SSH step read at most 32 KiB of channel data, since what it leaves unread is kept in the sealed state (at most 90,000 B), whatever input it held. It now reads on through its input as the handler consumes data (svc.md §7.2). The relay alone on the synthetic repo, two runs at each `window` (one each before the fix):
+
+| `window` (SSH channel window) | Push, before | Push, after | Clone, after | handler peak / zen-serve after |
+|---|---|---|---|---|
+| 1 MiB (98 KB) | 30–38 s | 34–38 s | 7.7–8.6 s | 157–169 / 293–306 MB |
+| 4 MiB (413 KB) | 14 s * | 16 s | 7.4–7.6 s | 152–174 / 299–326 MB |
+| 16 MiB (1.6 MB) | 23 s | 15 s | 8.2–8.7 s | 151–167 / 287–319 MB |
+
+(* with an early form of the fix that stalled echo's bench, so not comparable.) At 1 MiB the channel window bounds it: each window adjust waits on a commit and a round trip, so reading on gains nothing there, and GIT.md's service example now uses 16 MiB. The whole bench, run once more after the fix, was 10–20% slower on every path (this shared VM), with the relay at 4.5 s and 44 s for the two pushes at 1 MiB; this repository's push is too short to show the window. Memory didn't move with the window: the unacked input lives in the store.
+
+On CI's runner (the `files-bench` job, by hand; dispatch run 52638189957, git 2.56.1; the medians of three, before step 10.9b):
+
+| | This repository (654 commits, 6.0 MB): push / clone / push 10 / fetch | Synthetic (89 MB): push / clone / push 10 / fetch |
+|---|---|---|
+| plain git | 0.25 / 0.23 / 0.02 / 0.02 s | 0.69 / 0.71 / 0.02 / 0.02 s |
+| `git-remote-zen` | 1.19 / 0.74 / 0.50 / 0.26 s | 3.27 / 2.12 / 0.52 / 0.27 s |
+| `zen-git serve`, SSH | 1.16 / 0.45 / 0.42 / 0.15 s | 4.00 / 1.08 / 0.42 / 0.15 s |
+| `zen-git serve`, HTTP | 1.02 / 0.28 / 0.33 / 0.06 s | 3.19 / 0.84 / 0.35 / 0.06 s |
+| `zen-git relay` | 2.10 / 0.64 / 0.53 / 0.27 s | 21.4 / 4.91 / 0.53 / 0.27 s |
+
+Peak RSS there: the helper 99–201 MB, the hook 142–211 MB, the local server 114–158 MB, the handler 150–189 MB, zen-serve up to 404 MB. CI's runner is faster than this VM by 1.5–2× on every path.
 
 **Earlier measurements, on the debug server** (milestone 10 steps 3 to 6, each by its own test).
 

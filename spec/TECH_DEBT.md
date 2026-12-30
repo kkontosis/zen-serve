@@ -395,9 +395,14 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 ## TD-SVC-THROUGHPUT
 
 * **Status:** open
-* **Context:** A relayed connection moves about 3 MB/s each way (STATS §5.5 and §5.8): one step in flight per connection, every step a transaction that stores the input, runs the handler and commits its output, and the TLS and SSH engines restored from their sealed state at each step. Milestone 10's git bench pushed an 89 MB pack through `zen-git relay` in 30–38 s, against 6–7 s through `git-remote-zen` and the local server; at `window = 16777216` (SSH channel windows of about 1.6 MB, from 98 KB) it took 23 s. Small commands cost about what the helper's do.
+* **Context:** A relayed connection moves about 3 MB/s each way at the default `window` (STATS §5.5 and §5.8): one step in flight per connection, every step a transaction that stores the input, runs the handler and commits its output, and the TLS and SSH engines restored from their sealed state at each step. Milestone 10's git bench pushed an 89 MB pack through `zen-git relay` in 30–38 s, against 6–7 s through `git-remote-zen` and the local server; at `window = 16777216` it took 23 s.
+* **Fixed in milestone 10 (step 10.9b):** an SSH step read at most 32 KiB of channel data, whatever input it held, since unread data is kept in the sealed state (at most 90,000 B). A step now reads on through its input as the handler consumes data (svc.md §7.2), within the same bound. The 89 MB push then takes about 15 s at `window = 16777216` and 16 s at 4 MiB, and GIT.md's service example uses 16 MiB.
+* **What remains:**
+  * **The commit per step,** about 5 ms, and a few round trips per step (§5.5).
+  * **The SSH channel window at the default `window`** (98 KB at 1 MiB): each window adjust waits on a commit and a round trip, so a bulk transfer runs at about 2.5 MB/s there, with or without the fix (the push 34–44 s; echo's `cat` 2.3–2.7 MB/s).
+  * **TLS's bound,** 16 KiB of unread plaintext per step (§7.1), which reading on doesn't cover.
 * **Why deferred:** The relay's guarantees rest on the step being a transaction: a successor takes over from the last committed step, and a step that runs twice is invisible (svc.md §4, §6). Raising throughput without weakening them is a design of its own, and the services built so far (echo, mail, git's fetches and small pushes) don't need it.
-* **What it would take:** Measure first where a large push's time goes: the node's reader storing input, the step's commit, the engine's restore, the reveal and the writer. Then, in order of cost: larger SSH channel windows by default for bulk services; a handler that keeps its engine live while it holds the connection, restoring from the state only on a takeover (as `listen()` does); input acked in larger batches; and two steps in flight per connection, the second waiting on the first's commit.
+* **What it would take:** In order of cost: SSH channel windows sized for bulk services by default, rather than a tenth of `window`; the same reading on for TLS; a handler that keeps its engine live while it holds the connection, restoring from the state only on a takeover (as `listen()` does); input acked in larger batches; and two steps in flight per connection, the second waiting on the first's commit.
 
 ## TD-SVC-UDP
 

@@ -781,8 +781,30 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
     * A trial with the bound at 256 KiB broke the push (the relay disconnected: unread data past the state's limit). Reverted, and the wasm rebuilt.
   * **The fix:** planned below ("Step 10.9b in detail"). **Approving it is the "go" for its implementation.**
   * **Approved** (the user, after a worker restart). Implementation started: the `spec:` commit first, with this file copied to `docs/MILESTONE-10.md`.
-  * **`spec:` 47688db** (svc.md §7.2, "Reading on within a step"), pushed. **The user asked whether to compact: yes.**
+  * **`spec:` 78174a7** (svc.md §7.2, "Reading on within a step"; amended once with this log before its push), pushed. **The user asked whether to compact: yes.**
   * **After compacting, on the user's "go":** the code of "Step 10.9b in detail", in order: zen-svc's `read_on` and its Rust tests; zen-svc-wasm's `readOn`; `@zen/svc`'s `Step` and `Channel.ack`; `GitChannel`'s write loop; the TS tests; the four negative controls; the measurements; the docs (with the CI runner's table above into STATS §5.8). The working tree is clean; the earlier trial (UNREAD_MAX at 256 KiB) and the step timer were reverted, and the wasm and the zen-git bundle rebuilt from the clean sources. The profile's helper scripts are in the scratchpad (`gbtab.py`, `profsum.py`, `keytally/`).
+  * **Go** (the user, after compacting, 2026-12-30). Plan mode came on with it, so **approving this plan is the go for 10.9b's code**, as "Step 10.9b in detail" says, starting with zen-svc's `read_on`.
+  * **Approved** (the user). **The code** (`svc:` f8b4957, `git:` f01ff75, after `spec:` 78174a7):
+    * zen-svc: `read_on(buf, now)` and its data-only read (each packet opened on a copy of `rx`, kept only if it is CHANNEL_DATA and fits the 32 KiB bound); `MSG_CHANNEL_DATA` made crate-public. zen-svc-wasm: `readOn`.
+    * `@zen/svc`'s `ssh()`: the step keeps its input; `Channel.ack` reads on once its channel has nothing unread and refreshes every channel's data; `inAck` is everything read; `again()` uses the last read's `held`.
+    * **Found by echo's bench, and added:** a step that read on steps again when data it read on is still unread at its end. Echo's `cat` looks at `ch.data` once per step, so data read on after its look waited for input that never came (the client sent its last packets, then waited for the echo): the bench timed out with nothing echoed in every run, though the client had consumed all 20 MB (its window adjusts summed to 20,929,728). Echo's `cat` (`apps/echo/src/ssh.ts`) and CLIENT.md's example now loop while an ack refills `ch.data`.
+    * `listen()`'s input buffer no longer compacts in place (`copyWithin`), since a step reads its view after the handler awaits.
+    * `GitChannel` writes to git's stdin in a loop until 1 MiB waits in the pipe, then waits for `drain`.
+  * **Tests:** Rust `reading_on_reads_a_step_s_data` (with a restore midway), `reading_on_stops_before_anything_but_data`, `reading_on_waits_out_a_key_exchange`; `local.test.ts` "a step reads on as its data is consumed" (8 MiB to a sink: 171–174 steps and up to 80,640 B in one, against 288 and 32,768 without) and "data read on reaches a handler that looks once per step" (three 32 KiB packets and no EOF, a 20 ms handler); `channel.test.ts` runs its first test also with a fake that reads on 32 KiB at a time, and 2 MB goes in within 3 steps.
+  * **Negative controls,** each run once and restored (the sources compared clean after), each failing its test:
+    1. `read_on` taking any packet: `reading_on_stops_before_anything_but_data`
+    2. `inAck: p.consumed`: the 8 MiB sink test (OpenSSH disconnected: packets read twice break the MAC sequence)
+    3. no `readOn` in `ack`: the sink test's bounds (32,768 at most, 288 steps)
+    4. `GitChannel` one write per step: `channel.test.ts`'s steps (62, not under 16)
+    5. (added) no step for data read on and left unread: the burst test timed out
+  * **Checks:** fmt; clippy `-D warnings` on zen-svc (default and `--all-features`) and zen-svc-wasm (host and wasm32); `cargo test -p zen-svc` 3× (84 passed each); `openssh_pq` against 10.6p1 here (9 of 9); `scripts/build-wasm.sh`; the bundles; `npm run check`; `npx vitest run packages/svc packages/git apps/echo` 3× (137 passed, 7 skipped each).
+  * **Measured:**
+    * echo's bench: the SSH `cat` at 2.3–2.7 MB/s in three runs (2.7 in milestone 5.5): unchanged, bound by its 98 KB channel window.
+    * The relay alone on the synthetic repo, two runs at each `window`: the push 34–38 s at 1 MiB (30–38 before), 16 s at 4 MiB, 15 s at 16 MiB (23 before); the clone 7.4–8.7 s at each. The handler peaked at 151–174 MB and zen-serve at 287–326 MB at every window.
+    * The whole bench once: every path 10–20% slower than its earlier runs (this VM), the relay's pushes 4.5 s and 44 s at 1 MiB.
+    * **So at the default 1 MiB, reading on gains nothing:** each window adjust of a 98 KB channel waits on a commit and a round trip, about 49 KB per 17 ms. The docs now advise `window = 16777216` for git, where the push is 2–2.5× faster.
+  * **`docs:`:** STATS §5.5 (the `cat` line and why) and §5.8 (the relay before and after, and CI's runner table); GIT.md §7.1 (`window = 16777216`), §8 and §10; CLIENT.md (looping on `ch.data`); spec/OPS.md §9; TECH_DEBT TD-SVC-THROUGHPUT (fixed, and what remains: the commit per step, the channel window at the default `window`, TLS's 16 KiB); the Outcome; this log.
+  * **CI green on both runs of f01ff75** (push 52655291938, pull_request 52655297964), every job. The `files-bench` dispatch on f01ff75 (52656165943) is running.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -2323,6 +2345,7 @@ What was built:
 * **FrodoKEM-976** (10.7) beside X-Wing for device keys, device keyslots and service inboxes, its keys and ciphertexts stored beside the ACL and the header (`devices/kem/put|get`, the header's extras), since a value holds at most 100,000 B on FoundationDB.
 * **SLH-DSA-SHAKE-128s** (10.8) as a third half on ACL versions and signed fs headers; only user identities carry the key.
 * **The bench and the guides** (10.9): `packages/git/test/bench.test.ts`, run by `files-bench`; docs/GIT.md; STATS §5.8, §5.9, §5.10; OPS §9, §10, §11; CLIENT.md, SVC.md.
+* **Reading on within an SSH step** (10.9b, the user's choice to fix the relay's slow pushes here): a step reads all the channel data its input holds as the handler consumes it, not 32 KiB, with the sealed state's bound unchanged (svc.md §7.2). With `window = 16777216` a large push through the relay runs 2–2.5× faster.
 
 Differences from the plan above:
 * **The helper is a hidden mirror behind `connect` (model (b)), not packs as files.** The spike showed packs as files lose shallow and partial clones silently; the mirror keeps every feature tested, and it became the local server's and the relay's core.
@@ -2332,22 +2355,23 @@ Differences from the plan above:
 * **The relayed git service runs its steps in a database of its own** (`git-svc`), and **its host keys are in the fs**, readable by every member with fs `read` (git.md §11 says what that allows).
 * **`keccak` 0.2.4** (10.8): the lock's 0.2.2 made SLH-DSA and FrodoKEM about twice as slow in wasm.
 * **No ref rules** (10.9): the spec had said the local server and the handlers enforce them; there are none, and it says so now.
+* **Step 10.9b was added** when the bench found the relay pushing at about 3 MB/s whatever its `window`. Its fix needed a second part found by echo's bench: a step steps again when data it read on is still unread, or a handler that looks once per step waits for input that never comes.
 * **Fixed along the way:** a lease test that outran its 300 ms lease on FoundationDB (`sequential_gate_and_fencing`), `named_lease`'s fixed sleep, `s_client_tls12_every_suite_and_group` on newer OpenSSL, and CI pinned to Ubuntu 24.04 when `ubuntu-latest` moved to 26.04 (TD-CI-UBUNTU-2604).
 
 Tests:
-* **Rust:** zen-svc's key-exchange, host-key and `env` tests against its client, OpenSSH 9.6 and 10.6p1; zen-core's combined KEM, keyslot and trust-root tests and the regenerated vectors; zen-server's `header_extras_follow_the_slots`, `device_kems` and `acl_versions_need_the_trust_root_signature`.
-* **TypeScript:** `packages/git/test`: `git.test.ts` (14), `repack.test.ts` (10), `serve.test.ts` (9), `channel.test.ts` (3), `relay.test.ts` (11), and the opt-in bench (2); `packages/svc/test/local.test.ts` (3); `frodokem.test.ts` (4). All with real git (2.43 here, 2.56 on CI) and OpenSSH.
+* **Rust:** zen-svc's key-exchange, host-key, `env` and reading-on tests against its client, OpenSSH 9.6 and 10.6p1; zen-core's combined KEM, keyslot and trust-root tests and the regenerated vectors; zen-server's `header_extras_follow_the_slots`, `device_kems` and `acl_versions_need_the_trust_root_signature`.
+* **TypeScript:** `packages/git/test`: `git.test.ts` (14), `repack.test.ts` (10), `serve.test.ts` (9), `channel.test.ts` (5), `relay.test.ts` (11), and the opt-in bench (2); `packages/svc/test/local.test.ts` (5); `frodokem.test.ts` (4). All with real git (2.43 here, 2.56 on CI) and OpenSSH.
 * **Negative controls,** each run once and logged per step: every new check failed with its mechanism off. Three first tries passed their tests and were redone until the test could tell: 10.6's stale ACL, 10.7's extra's fingerprint and 10.8's header length.
 
 Measurements (docs/STATS.md §5.8–§5.10), a release server on 4 cores:
 * **This repository's history** (651 commits, 4.6 MB): plain git pushes and clones it in 0.4 s. `git-remote-zen` pushes it in 1.9–2.1 s and clones it in 1.2–1.3 s; the local server clones it in 0.5–0.7 s; the relay in 0.9–1.0 s. A fetch of 10 commits takes 0.1–0.45 s against plain git's 0.03 s.
-* **A synthetic 89 MB repo:** the local server's HTTP clone matches plain git (1.6–1.8 s); the helper clones in 4.0–4.5 s; pushes take 5.6–8.3 s locally and 30–38 s through the relay (about 3 MB/s, TD-SVC-THROUGHPUT).
+* **A synthetic 89 MB repo:** the local server's HTTP clone matches plain git (1.6–1.8 s); the helper clones in 4.0–4.5 s; pushes take 5.6–8.3 s locally, and through the relay 30–38 s at a 1 MiB `window` and about 15 s at 16 MiB after step 10.9b (23 s before).
 * **Memory:** the helper 90–180 MB, the hook up to 194 MB, the local server up to 147 MB, a relay handler up to 186 MB.
 * **Hedges:** a FrodoKEM keyslot takes 5 ms natively and 9–13 ms in wasm; an inbox encapsulation 5 ms per connection; a trust-root signature 0.6–0.9 s natively and 0.8–1.0 s in wasm; a user identity's SLH key about 0.1 s.
 
 What stays open:
 * git's scope: push options, signed pushes, LFS, sha256 repos through the servers, SSH certificates, a command that survives a takeover (TD-GIT-SCOPE), and ref rules (TD-GIT-REF-POLICY)
-* the relayed services' throughput (TD-SVC-THROUGHPUT)
+* the relayed services' throughput at the default `window`, the commit per step, and TLS's 16 KiB per step (TD-SVC-THROUGHPUT)
 * the ACL's and the header's single values (TD-ACL-VALUE, TD-HEADER-VALUE)
 * what grows in the hook and the helper with a large pack (TD-MEMORY)
 * the kanban race test (a proposed `racing` patch, on PR #84) and the harness's port race (a proposed patch, on PR #88), each for its own PR

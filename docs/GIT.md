@@ -201,7 +201,7 @@ Teammates reach the fs's repos with stock git over SSH through the zen-serve ser
    id = "…"             # the topic id of svc/git, hex
    mode = "tcp"
    listen = "0.0.0.0:2222"
-   window = 1048576     # svc.md §7.2's advice for SSH; 16777216 pushes large histories faster (§8)
+   window = 16777216    # 16 MiB: large pushes run 2–2.5× faster than at 1 MiB (§8)
    resume = true        # handlers take over from each other
    idle_secs = 600      # git can be quiet for a while (counting objects)
    ```
@@ -266,7 +266,7 @@ Measured by `packages/git/test/bench.test.ts` on a release zen-serve on the same
 
 * **Each git command that reaches zen starts the helper**, Node with the client's wasm: about 0.4 s for a small fetch, and 90–120 MB peak. A push also starts the hook, a second process of the same kind (its sign-in resumes the vault's session), which grows to about 190 MB for an 89 MB pack.
 * **The local server** peaks at about 110–145 MB. Its HTTP clone is near plain git's on the large repo; over SSH a clone takes 1.1–1.3 times its HTTP clone (the SSH engine runs in wasm).
-* **The relayed service** moves data at about 3 MB/s per connection: every SSH step is a zen-db transaction through the server, as for every relayed service (STATS §5.5). So small fetches and pushes cost about what the helper's do, but a large first push takes about 5 times as long. Push large histories with `git-remote-zen`; a `window` of 16 MiB (§7.1) shortened that push by about a quarter. A handler peaks at about 130–190 MB.
+* **The relayed service** runs every SSH step as a zen-db transaction through the server (STATS §5.5). Small fetches and pushes cost about what the helper's do. A large push is bound by the service's `window`: at 1 MiB each SSH channel's window is about 98 KB, and every window adjust waits on a commit, so the 89 MB push takes 34–44 s (about 2.5 MB/s); at the 16 MiB of §7.1's example it takes about 15 s (6 MB/s), and 16 s at 4 MiB. A step reads all the channel data it holds as the handler consumes it (svc.md §7.2), which made the larger window pay; before that, 16 MiB took 23 s. Each connection may then keep up to 16 MiB of unacked input in the server's store, not in memory: a handler peaked at 150–180 MB and zen-serve at 290–330 MB at every window tried. Push the largest histories with `git-remote-zen` (6–8 s). A handler peaks at about 130–190 MB.
 * **Disk:** each mirror is about the size of a plain bare repo. The server stores about the pack's bytes per repo. Relayed connections' data is written to the server's store and cleared as it flows, so the embedded store's file keeps the freed pages: it grew 16 MB more than the helper's for this repository's push and clone, and 42 MB more for the large repo's. The space is reused later (spec/OPS.md §9).
 * **zen-serve** grows to its page cache (`[storage] cache_bytes`, 256 MiB by default) plus about 130 MB under these runs.
 * **The worker** keeps up with a push every 100 ms: about one repack per 16 pushes, each under a second or so, at 190–230 MiB peak (the debug server). The live packs stay within 1.15× of one full `git repack -a -d`.
@@ -294,7 +294,7 @@ These are git.md §12 and TECH_DEBT TD-GIT-SCOPE:
 * **`Permission denied (publickey)` from the relayed service:** the key isn't in `zen-git key list`, its member left the ACL or has no fs `read`, or its row's signature isn't its member's. A handler logs why (`login refused: SHA256:…: …`).
 * **`zen: forbidden: receive-pack needs fs write` from the relayed service:** the key's member has fs `read` only.
 * **`zen: the git service's handler changed mid-command; run it again`:** a handler stopped or died during the command (§7.4). Run it again.
-* **A large push through the relayed service is slow** (about 3 MB/s, §8): push it with `git-remote-zen` instead, or raise the service's `window`.
+* **A large push through the relayed service is slow:** check the service's `window` (16777216 in §7.1; at 1048576 a large push runs at about 2.5 MB/s, §8), or push it with `git-remote-zen`.
 * **HTTP 401 from the local server:** no token was given, or it isn't in `tokens`: run `zen-git token --url …` again. **421:** the URL's host isn't `localhost`, `127.0.0.1` or a name given with `--allow-host`.
 * **The live packs keep growing:** no worker runs for the fs (§4), or its member lacks the scheduler's grant (run `zen-git setup` again).
 * **`ZEN_GIT_DEBUG=1`** prints the stack of an unexpected error. For the worker it also logs each failed repack attempt and each retried commit.
