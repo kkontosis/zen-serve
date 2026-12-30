@@ -107,7 +107,7 @@ From fastest-growing to slowest (rates and retention in STATS.md §2–3):
 | One extra git worktree with its own `target/` | **~8 GB** per worktree |
 | Release builds of all variants | ~1.5 GB |
 | A FoundationDB test cluster | ~300 MB data + ~110 MB trace logs |
-| `bench_file_cdc` (an ext4 image as a zen-fs file under CDC, `tests/devices.rs`) | **up to ~20 GB** while it runs: about 9 GB stored by the in-process server (every flush's new chunks, until their grace), the store's overhead, and zen-mount's cache dir. `bench_file_fixed` needs about a third of that. Free `target/debug` first (below) |
+| `bench_file_cdc` (an ext4 image as a zen-fs file under CDC, `tests/devices.rs`) | **up to ~20 GB** while it runs here, and **up to ~70 GB** on CI's runner: about 9 GB stored by the in-process server here and 16–68 GB there (every flush's new chunks, until their grace: TD-FS-GC-BACKLOG), the store's overhead, and zen-mount's cache dir. `bench_file_fixed` needs about a third of that. Free `target/debug` first (below) |
 | Each `scripts/install-fdb.sh` test install | 144–277 MB |
 | The large-file benches (STATS.md §7) at `ZEN_BENCH_GIB` = N | about **3 × N GiB** free under `$TMPDIR` (they refuse to start with less): the server's data dir holds about 1.1 × N, plus superseded content until its 5 s grace, plus the replica's or zen-mount's cache dir (up to 1.7 GB at 4 GiB). The client bench writes a second file of N and two of 1 GiB |
 

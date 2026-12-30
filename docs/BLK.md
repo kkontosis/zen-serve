@@ -180,7 +180,7 @@ On CI's runner (`devices-bench`, started by hand: GitHub's ubuntu-24.04, 4 cores
 Most rows agree with the container's within 1.5×. Three things differ:
 * **Cold reads of the volume** are 7× slower (21 against 149 MiB/s): the runner's disk and loopback are slower for reads.
 * **The CDC file** writes at a quarter of the container's pace and reads at 40 % of it. It stored twice as much by the stop: more of its versions were superseded and not yet collected.
-  * Its stored bytes swing about 4× between runs of the same code: 16.4 GB, 27.6 GB and 67.9 GB in three later `devices-bench` runs (milestone 10). The 67.9 GB run (52638189957) filled the runner's disk, and `bench_file_fixed` after it failed with "zen-mount's queued writes were refused"; its re-run passed. How much is superseded and not yet collected at the stop depends on how far the writes outrun the collector, which varies with the runner.
+  * Its stored bytes swing about 4× between runs of the same code: 16.4 GB, 27.6 GB and 67.9 GB in three later `devices-bench` runs (milestone 10). The 67.9 GB run (52638189957) filled the runner's disk, and `bench_file_fixed` after it failed with "zen-mount's queued writes were refused"; its re-run passed. Released content is kept for the chunk grace (a day by default), so how much is stored at the stop depends on how many flushes the run manages, which varies with the runner (spec/TECH_DEBT.md TD-FS-GC-BACKLOG).
 * **The import** runs at half the container's pace (below).
 
 The conclusions don't change. ublk and FUSE are close as volume frontends. zen-ublk's 373 MiB peak against FUSE's 56 isn't explained yet (spec/TECH_DEBT.md TD-MEMORY).

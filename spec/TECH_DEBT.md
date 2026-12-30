@@ -164,6 +164,18 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 * **Why deferred:** A hole is a format change (manifests, readers, the writer, the replica), out of place in a step about zen-ublk.
 * **What it would take:** a zero-extent entry in v3 manifests and pages (a length with no chunk, formats.md §11.3 and §11.6), which readers fill with zeros and the server never references; the writer emitting one for whole zero chunks (detected when cutting); the replica's handle passing zero extents through (`Edit.zeros`) as holes; `SEEK_HOLE`/`SEEK_DATA` in zen-mount; vectors; and a leakage note (the server sees where the holes are and how long they are).
 
+## TD-FS-GC-BACKLOG
+
+* **Status:** open
+* **Context:** Content released by superseded versions is kept, and counted in the fs's quota, until `limits.chunk_grace_secs` (default 24 h) has passed since its release (fs.md §4.1). So what an fs stores is its live data plus everything sealed and released within the last grace period. A file edited by many small flushes under CDC makes that large: each `fsync` of a disk image re-cuts about 3 chunks and their pages (docs/BLK.md §8). In `devices-bench`, a 1 GiB image under CDC stored 16.4 GB, 21 GB, 27.6 GB and 67.9 GB at the stop in four runs of the same workload. How much is stored depends on how many flushes the runner manages. The 67.9 GB run (52638189957) filled the runner's disk. Nothing slows a writer as released content piles up; only the quota refuses it.
+* **Why deferred:** Found by a bench in milestone 10 step 10.9, outside that milestone's scope. The grace exists so that chunks uploaded in one commit and referenced by a later one survive (fs.md §4.1). The advice for image files is already `chunking: fixed` (spec/OPS.md §7).
+* **What it would take:**
+  1. **A bench of storage over time:** a sustained CDC write load, then idle past a short grace, to check that storage returns to the live data and to measure the backlog against the write rate.
+  2. **Then, if needed:**
+     * a quota or disk-headroom check that counts released content separately, so a full disk is refused cleanly
+     * a shorter grace for content released by a version (as opposed to an upload not yet referenced)
+     * or back-pressure on flushes past a released-bytes budget
+
 ## TD-FS-CDC-HUGE
 
 * **Status:** open
