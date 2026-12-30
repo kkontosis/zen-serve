@@ -67,6 +67,8 @@ export interface Progress {
 
 /** Output held for a channel before the child is paused. */
 const HELD = 1 << 20;
+/** Bytes queued for git's stdin before a step stops writing and waits for `drain`. */
+const STDIN_MAX = 1 << 20;
 
 /** Options of a `GitChannel`. */
 export interface ChannelOptions {
@@ -262,26 +264,28 @@ export class GitChannel {
     // Input, from the committed count.
     const c = this.child;
     if (c) {
-      const d = ch.data;
-      // What an attempt that didn't commit wrote: git has it already.
-      const had = Math.min(d.length, Math.max(0, this.inWritten - p.in));
-      if (had) {
-        ch.ack(had);
-        p.in += had;
-      }
-      const rest = d.subarray(had);
-      if (rest.length && (this.code !== undefined || this.stdinEnded)) {
-        // The service is over: what the client still sends goes nowhere.
-        ch.ack(rest.length);
-        p.in += rest.length;
-      } else if (rest.length && !this.stdinBlocked) {
-        const ok = c.stdin!.write(Buffer.from(rest));
-        this.inWritten += rest.length;
-        ch.ack(rest.length);
-        p.in += rest.length;
-        if (!ok) {
+      // Acking lets the step read on (svc.md §7.2), so `data` may refill:
+      // go on while it does and git's stdin has room.
+      for (let d = ch.data; d.length; d = ch.data) {
+        // What an attempt that didn't commit wrote: git has it already.
+        const had = Math.min(d.length, Math.max(0, this.inWritten - p.in));
+        const over = this.code !== undefined || this.stdinEnded;
+        if (had || over) {
+          // Past the service's end, what the client still sends goes nowhere.
+          const n = had || d.length;
+          ch.ack(n);
+          p.in += n;
+          continue;
+        }
+        if (this.stdinBlocked) break;
+        const stdin = c.stdin!;
+        stdin.write(Buffer.from(d.buffer, d.byteOffset, d.byteLength));
+        this.inWritten += d.length;
+        ch.ack(d.length);
+        p.in += d.length;
+        if (stdin.writableLength >= STDIN_MAX) {
           this.stdinBlocked = true;
-          c.stdin!.once('drain', () => {
+          stdin.once('drain', () => {
             this.stdinBlocked = false;
             this.wake();
           });
