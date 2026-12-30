@@ -5,6 +5,7 @@ import type {
   DeviceSecret,
   OriginState,
   SigningIdentity,
+  TokenScope,
   Session as WireSession,
 } from '@zen/wasm';
 import { Acl } from './acl.js';
@@ -406,11 +407,15 @@ export class Session {
     return r.id;
   }
 
-  /** Create an API token for a member (admins, method 4, §3.8). */
+  /**
+   * Create an API token for a member (admins, method 4, §3.8). A `scope`
+   * narrows it to some of the member's rights (auth.md §9.1).
+   */
   async createApiToken(opts: {
     user: Uint8Array;
     label?: string;
     expiresUnix?: bigint;
+    scope?: TokenScope;
   }): Promise<{ token: string; id: Uint8Array }> {
     const r = await this.call(
       '/v1/auth/tokens/create',
@@ -420,6 +425,7 @@ export class Session {
         user: opts.user,
         ...(opts.label !== undefined ? { label: opts.label } : {}),
         ...(opts.expiresUnix !== undefined ? { expires_unix: opts.expiresUnix } : {}),
+        ...(opts.scope !== undefined ? { scope: opts.scope } : {}),
       },
     );
     return { token: r.token, id: r.id };
