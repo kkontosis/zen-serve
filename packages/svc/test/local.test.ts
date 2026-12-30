@@ -1,7 +1,11 @@
 // `listen()` (svc.md §7.3): layers on a local socket, with no relay.
 // `raw()` echoes; `ssh()` serves OpenSSH's `exec`, an `env` request, and a
-// 50 MB `cat` whose digest must match; `wake` calls the handler with no
-// input; `close()` ends the connections.
+// 50 MB `cat` whose digest must match; a step reads on as its data is
+// consumed (svc.md §7.2), so 8 MiB to a sink takes far fewer steps than
+// 32 KiB each, and what it reads on reaches a handler that looks once per
+// step; `wake` calls the handler with no input; `close()` ends the
+// connections.
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -143,6 +147,96 @@ describe('listen()', () => {
       await srv.close();
     }
   }, 180_000);
+
+  it('ssh(): a step reads on as its data is consumed', async () => {
+    // `sink`: acks all it is given, hashing it, and answers the digest at EOF.
+    const sinks = new Map<string, ReturnType<typeof createHash>>();
+    let steps = 0;
+    let most = 0;
+    const srv = await listen<SshStep>({
+      layer: ssh({ hostKey: keys.hostKey }),
+      handler: (c) => {
+        if (c.question) c.answer(c.question.key.fingerprint === user);
+        for (const ch of c.channels) {
+          if (ch.closed) continue;
+          const key = `${Buffer.from(c.conn).toString('hex')}/${ch.id}`;
+          if (c.events.some((e) => e.type === 'exec' && e.ch === ch.id)) {
+            sinks.set(key, createHash('sha256'));
+          }
+          const h = sinks.get(key);
+          if (!h) continue;
+          steps++;
+          let n = 0;
+          for (let d = ch.data; d.length; d = ch.data) {
+            h.update(d);
+            ch.ack(d.length);
+            n += d.length;
+          }
+          most = Math.max(most, n);
+          if (ch.eof) {
+            ch.write(`${h.digest('hex')}\n`);
+            ch.exit(0);
+            ch.close();
+            sinks.delete(key);
+          }
+        }
+      },
+    });
+    try {
+      const data = randomBytes(8 << 20);
+      const r = await runSsh([...keys.sshArgs(srv.address.port), 'sink'], data, 120_000);
+      expect(r.stderr).toBe('');
+      expect(r.code).toBe(0);
+      expect(r.stdout.toString()).toBe(`${createHash('sha256').update(data).digest('hex')}\n`);
+      console.log(`listen ssh sink: 8 MiB in ${steps} steps, at most ${most} bytes in one`);
+      // Without reading on, a step takes 32 KiB at most, so 256 steps at least.
+      expect(most).toBeGreaterThan(2 * 32_768);
+      expect(steps).toBeLessThan(256);
+    } finally {
+      await srv.close();
+    }
+  }, 120_000);
+
+  it('ssh(): data read on reaches a handler that looks once per step', async () => {
+    // `cat` reads `data` once per step. The client sends three packets at
+    // once and then waits for their echo, with no EOF. A step reads the
+    // first, and reads on to the second once the handler acks; the next
+    // step reads on to the third, after the handler's look. That one must
+    // get a step of its own: no more input comes to start one.
+    // 20 ms a step, as a commit takes under `serve()`, so input piles up
+    // between steps and a step reads on.
+    const srv = await listen<SshStep>({
+      layer: ssh({ hostKey: keys.hostKey }),
+      handler: async (c) => {
+        app(c);
+        await new Promise((r) => setTimeout(r, 20));
+      },
+    });
+    try {
+      const data = randomBytes(3 * 32_768);
+      const p = spawn('ssh', [...keys.sshArgs(srv.address.port), 'cat'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const out: Buffer[] = [];
+      let got = 0;
+      p.stdout.on('data', (d: Buffer) => {
+        out.push(d);
+        got += d.length;
+      });
+      const closed = new Promise<number | null>((r) => p.on('close', r));
+      for (let at = 0; at < data.length; at += 1 << 16)
+        p.stdin.write(data.subarray(at, at + (1 << 16)));
+      try {
+        await until(() => got >= data.length, 30_000);
+      } finally {
+        p.stdin.end();
+      }
+      expect(await closed).toBe(0);
+      expect(Buffer.concat(out).equals(data)).toBe(true);
+    } finally {
+      await srv.close();
+    }
+  }, 60_000);
 
   it('wake() calls the handler without input; close() ends the connections', async () => {
     let calls = 0;

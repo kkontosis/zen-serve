@@ -107,7 +107,7 @@ From fastest-growing to slowest (rates and retention in STATS.md §2–3):
 | One extra git worktree with its own `target/` | **~8 GB** per worktree |
 | Release builds of all variants | ~1.5 GB |
 | A FoundationDB test cluster | ~300 MB data + ~110 MB trace logs |
-| `bench_file_cdc` (an ext4 image as a zen-fs file under CDC, `tests/devices.rs`) | **up to ~20 GB** while it runs: about 9 GB stored by the in-process server (every flush's new chunks, until their grace), the store's overhead, and zen-mount's cache dir. `bench_file_fixed` needs about a third of that. Free `target/debug` first (below) |
+| `bench_file_cdc` (an ext4 image as a zen-fs file under CDC, `tests/devices.rs`) | **up to ~20 GB** while it runs here, and **up to ~70 GB** on CI's runner: about 9 GB stored by the in-process server here and 16–68 GB there (every flush's new chunks, until their grace: TD-FS-GC-BACKLOG), the store's overhead, and zen-mount's cache dir. `bench_file_fixed` needs about a third of that. Free `target/debug` first (below) |
 | Each `scripts/install-fdb.sh` test install | 144–277 MB |
 | The large-file benches (STATS.md §7) at `ZEN_BENCH_GIB` = N | about **3 × N GiB** free under `$TMPDIR` (they refuse to start with less): the server's data dir holds about 1.1 × N, plus superseded content until its 5 s grace, plus the replica's or zen-mount's cache dir (up to 1.7 GB at 4 GiB). The client bench writes a second file of N and two of 1 GiB |
 
@@ -234,6 +234,10 @@ Known hot spots, measured or not yet: TD-MEMORY (spec/TECH_DEBT.md).
 * **What a handler keeps in memory for a connection must go when another holds it.** `serve()` used to drop a connection silently (a lost claim, a lost lease), leaving a git process running for nobody. `onRelease(conn)` now says so, and the relay kills `upload-pack` and ends `receive-pack`'s input there.
 * **`idle_secs` and git's quiet stretches:** `upload-pack` counting and compressing objects for a large clone sends nothing for a while. The relay's timer doesn't fire while bytes wait on the handler (svc.md §2), but set `idle_secs` well above git's longest silence (600 in GIT.md's example).
 * **OpenSSH offers a key before signing with it,** and stops at a refusal. So a handler that logged only refused signed logins logged none: it logs every refusal.
+* **A relayed service's traffic grows the embedded store's file,** though not its data. Each connection's input and output are stored and cleared as they flow (keyspace.md §3.9), and redb keeps freed pages in its file for reuse. The git bench's relay grew the file by 21–23 MB for a 4.6 MB push and clone, where the helper grew it by 5.5 MB, with the same live data by a key tally (STATS §5.8). The file then stops growing: four relayed runs of an 89 MB repo grew it by 11, 12, 12 and 0.4 MB. `du` of the data directory measures the file, so size disk for the peak, not the data.
+* **`du` of the store moves in steps,** as redb grows its file in regions. A bench that compares the store's size per operation reads zero for one push and tens of MB for the next; measure over several runs, or count the data itself.
+* **A large push through a relayed SSH service is bound by the service's `window`:** each SSH channel's window is a tenth of it less 64 KiB, and every window adjust waits on a commit. At 1 MiB (98 KB channels) an 89 MB push runs at about 2.5 MB/s; at 16 MiB, about 6 MB/s (STATS §5.8). Give bulk services (git) 16 MiB; the unacked input lives in the store, not in memory. A handler that acks once per step leaves 32 KiB a step: loop on `ch.data` (svc.md §7.2, CLIENT.md).
+* **A bench of the git commands needs the whole history:** CI's checkout is shallow by default, so the `files-bench` job fetches with `fetch-depth: 0`, and the bench skips this repository's history, with a message, when the checkout is shallow.
 
 ## 10. Keys at rest: FrodoKEM pitfalls
 

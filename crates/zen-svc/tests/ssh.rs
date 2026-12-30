@@ -1,7 +1,8 @@
 //! The SSH engine against the crate's test client, in process: whole
 //! sessions fed at once and one byte at a time, with the engine restored
 //! at every step; the strict-kex rules; authentication's limits and a
-//! question across a restore; the read and write bounds; rekeys from
+//! question across a restore; the read and write bounds; reading on
+//! within a step; rekeys from
 //! either side; both host-key kinds and hybrid user keys; channel
 //! refusals; malformed input; the state's checks.
 
@@ -516,6 +517,121 @@ fn the_read_bound_holds_back_input() {
         assert!(c.channel_data(0).len() <= UNREAD_MAX);
     }
     assert_eq!(total, 80_000);
+}
+
+/// A logged-in pair with channel 0 open for `cat`, and an engine window
+/// large enough for 1 MiB in flight.
+fn reading_pair() -> (Pair, Conn) {
+    let mut p = Pair::new(
+        copts(Kex::Curve25519, Cipher::Chacha20Poly1305),
+        Options {
+            window: 4 << 20,
+            ..Options::default()
+        },
+        0,
+    );
+    p.login();
+    p.send(&msg::channel_open(0, 1 << 20, 32_768));
+    p.send(&msg::exec(0, b"cat", false));
+    p.run();
+    p.take();
+    let c = p.conn();
+    (p, c)
+}
+
+/// 1 MiB in 32 KiB packets, sent at once.
+fn mebibyte(p: &mut Pair) -> (Vec<u8>, Vec<u8>) {
+    let mut sent = Vec::new();
+    for i in 0..32u8 {
+        let d: Vec<u8> = (0..32_768u32).map(|j| i ^ (j % 251) as u8).collect();
+        p.c.send(&msg::data(0, &d));
+        sent.extend_from_slice(&d);
+    }
+    (sent, p.c.take_out())
+}
+
+#[test]
+fn reading_on_reads_a_step_s_data() {
+    for restore_at in [None, Some(7)] {
+        let (mut p, mut c) = reading_pair();
+        let (sent, input) = mebibyte(&mut p);
+        let r = c.input(&input, false, now());
+        assert!(r.held, "the first read stops at the bound");
+        let mut at = r.consumed;
+        let mut got = Vec::new();
+        let mut reads = 0;
+        loop {
+            let d = c.channel_data(0).to_vec();
+            got.extend_from_slice(&d);
+            let o = c.consume(0, d.len()).unwrap();
+            p.c.input(&o).unwrap();
+            if at == input.len() {
+                break;
+            }
+            if restore_at == Some(reads) {
+                c = Conn::restore(&p.d.config, &c.state()).unwrap();
+            }
+            let r = c.read_on(&input[at..], now());
+            assert!(r.error.is_none());
+            assert!(r.consumed > 0, "read {reads} read nothing");
+            assert!(r.events.iter().all(|e| *e == Event::Data { ch: 0 }));
+            assert!(c.channel_data(0).len() <= UNREAD_MAX);
+            assert_eq!(r.held, at + r.consumed < input.len());
+            at += r.consumed;
+            reads += 1;
+        }
+        assert_eq!(got, sent, "restored at {restore_at:?}");
+        assert_eq!(reads, 31);
+    }
+}
+
+#[test]
+fn reading_on_stops_before_anything_but_data() {
+    let (mut p, mut c) = reading_pair();
+    p.c.send(&msg::data(0, &[1; 30_000]));
+    p.c.send(&msg::data(0, &[2; 30_000]));
+    p.c.send(&msg::eof(0));
+    p.c.send(&msg::channel_open(1, 1 << 20, 32_768));
+    p.c.send(&msg::data(0, &[3; 10]));
+    let input = p.c.take_out();
+    let r = c.input(&input, false, now());
+    assert_eq!(c.channel_data(0), [1; 30_000]);
+    c.consume(0, 30_000).unwrap();
+    let mut at = r.consumed;
+    let r = c.read_on(&input[at..], now());
+    assert_eq!(c.channel_data(0), [2; 30_000]);
+    assert!(r.held);
+    at += r.consumed;
+    c.consume(0, 30_000).unwrap();
+    // The EOF is next: reading on stops before it, with nothing read.
+    let r = c.read_on(&input[at..], now());
+    assert_eq!((r.consumed, r.held), (0, true));
+    assert!(r.events.is_empty() && r.out.is_empty());
+    assert!(!c.channels()[0].eof);
+    // The next step's input reads it, and what follows.
+    let r = c.input(&input[at..], false, now());
+    assert_eq!(r.consumed, input.len() - at);
+    assert!(r.events.contains(&Event::Eof { ch: 0 }));
+    assert!(r.events.contains(&Event::ChannelOpen { ch: 1 }));
+}
+
+#[test]
+fn reading_on_waits_out_a_key_exchange() {
+    let (mut p, mut c) = reading_pair();
+    let o = c.rekey();
+    assert!(!o.is_empty());
+    p.c.send(&msg::data(0, &[1; 30_000]));
+    p.c.send(&msg::data(0, &[2; 30_000]));
+    let input = p.c.take_out();
+    let r = c.input(&input, false, now());
+    assert!(r.held);
+    c.consume(0, 30_000).unwrap();
+    let on = c.read_on(&input[r.consumed..], now());
+    assert_eq!((on.consumed, on.held), (0, true));
+    assert!(c.channel_data(0).is_empty());
+    let r = c.input(&input[r.consumed..], false, now());
+    assert_eq!(c.channel_data(0), [2; 30_000]);
+    assert!(!r.held);
 }
 
 #[test]

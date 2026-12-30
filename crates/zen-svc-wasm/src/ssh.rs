@@ -372,6 +372,28 @@ pub struct SshConn {
     greeting: Vec<u8>,
 }
 
+impl SshConn {
+    /// A step's progress for JavaScript, after the greeting if one waits.
+    fn progress(&mut self, p: ssh::Progress) -> JsValue {
+        let mut out = std::mem::take(&mut self.greeting);
+        out.extend_from_slice(&p.out);
+        let o = js_sys::Object::new();
+        set(&o, "consumed", p.consumed as u32);
+        set(&o, "out", bytes(&out));
+        let events = js_sys::Array::new();
+        for e in &p.events {
+            events.push(&event_value(e));
+        }
+        set(&o, "events", events);
+        set(&o, "peerClosed", p.peer_closed);
+        set(&o, "held", p.held);
+        if let Some(e) = &p.error {
+            set(&o, "error", failure(e));
+        }
+        o.into()
+    }
+}
+
 #[wasm_bindgen]
 impl SshConn {
     /// A new connection at Unix time `now` (seconds). The server speaks
@@ -397,22 +419,17 @@ impl SshConn {
     #[wasm_bindgen(unchecked_return_type = "SshProgress")]
     pub fn input(&mut self, buf: &[u8], eof: bool, now: f64) -> JsValue {
         let p = self.c.input(buf, eof, secs(now));
-        let mut out = std::mem::take(&mut self.greeting);
-        out.extend_from_slice(&p.out);
-        let o = js_sys::Object::new();
-        set(&o, "consumed", p.consumed as u32);
-        set(&o, "out", bytes(&out));
-        let events = js_sys::Array::new();
-        for e in &p.events {
-            events.push(&event_value(e));
-        }
-        set(&o, "events", events);
-        set(&o, "peerClosed", p.peer_closed);
-        set(&o, "held", p.held);
-        if let Some(e) = &p.error {
-            set(&o, "error", failure(e));
-        }
-        o.into()
+        self.progress(p)
+    }
+
+    /// Reads on within a step, after the application consumed channel
+    /// data (svc.md §7.2): `buf` starts after what the step has read so
+    /// far. Only channel data is read; `consumed` adds to the step's ack,
+    /// and `held` says a complete packet is left.
+    #[wasm_bindgen(js_name = readOn, unchecked_return_type = "SshProgress")]
+    pub fn read_on(&mut self, buf: &[u8], now: f64) -> JsValue {
+        let p = self.c.read_on(buf, secs(now));
+        self.progress(p)
     }
 
     /// The question waiting for `authorize`, if any (after a restore, the

@@ -1,8 +1,27 @@
 # Git over zen-serve
 
-Git repositories kept in an encrypted fs, reached by stock git through a remote helper: `git clone zen://<host>/<fs>/<repo>`. The server stores packs and refs sealed, and never sees names, refs, oids or contents. The design is [spec/git.md](../spec/git.md). Milestone 10 builds it ([MILESTONE-10.md](MILESTONE-10.md)).
+Git repositories kept in an encrypted fs, reached by stock git through a remote helper: `git clone zen://<host>/<fs>/<repo>`. The server stores packs and refs sealed, and never sees names, refs, oids or contents. The design is [spec/git.md](../spec/git.md). Milestone 10 built it ([MILESTONE-10.md](MILESTONE-10.md), its Outcome).
 
-This page covers `git-remote-zen` (step 10.3), the repack worker and the public mirror (step 10.4), the local server `zen-git serve` (step 10.5), which serves the same repos to stock git over SSH and HTTP on the machine, and the relayed service `zen-git relay` (step 10.6), which serves them to teammates' stock git through the zen-serve server.
+This page covers the three ways in (below): `git-remote-zen` (§1–§3), the local server `zen-git serve` (§6), which serves the same repos to stock git over SSH and HTTP on the machine, and the relayed service `zen-git relay` (§7), which serves them to teammates' stock git through the zen-serve server. Then the repack worker and the public mirror (§4, §5), the costs (§8), what isn't supported (§9) and troubleshooting (§10).
+
+## Which way in
+
+| | `git-remote-zen` (§1–§3) | `zen-git serve`, the local server (§6) | `zen-git relay`, the relayed service (§7) |
+|---|---|---|---|
+| **URL** | `zen://<host>/<fs>/<repo>` | `ssh://git@127.0.0.1:2422/<fs>/<repo>.git`, `http://127.0.0.1:2480/<fs>/<repo>.git` | `ssh://git@<host>:<port>/<fs>/<repo>.git` |
+| **For** | a member's own git | tools on a member's machine that can't run a remote helper: IDEs, containers, scripts | teammates' stock git anywhere |
+| **They install** | `@zen/git`, and a device in its vault | the same, on that machine; then an SSH key in `authorized_keys`, or a token | nothing: an SSH key, signed into the fs (`zen-git key add`) |
+| **Plaintext lives on** | the member's machine: its clones and the mirror (§3) | the same machine: the mirrors, which it shares with the helper | every machine that runs a handler: its mirrors |
+| **Who else must be trusted** | nobody | everything on that machine that can reach the loopback ports with a listed key or a token | the handler machines, with every repo they serve, and every member with fs `read`, who can read the service's host keys (§7.4) |
+| **The server sees** | the sizes and times of pushes, fetches and repacks, which device pushed, and how many repos an fs has, never names, refs, oids or contents (git.md §11) | the same | the same, plus each SSH connection's endpoints, timing and byte counts; the SSH session itself is encrypted end to end to the handler |
+| **Protocols** | git runs `upload-pack` and `receive-pack` locally, on the mirror; the zen client talks HTTPS to the server | SSH (our SSH engine) and smart HTTP (`git http-backend`), both on loopback | SSH (our SSH engine), relayed blind by the server |
+| **Rights** | the device's fs grants | the device's fs grants, for every key and token | each key's member's fs grants, checked before git runs |
+
+**Post-quantum status** (spec/suites.md, "Post-quantum status"):
+* **Everything stored** (packs, refs, the `git` database) is sealed with the fs's symmetric keys, which devices unwrap with X-Wing and FrodoKEM-976 (keys at rest). Identities and sign-in use Ed25519 + ML-DSA-65; the ACL and signed fs headers add SLH-DSA-SHAKE-128s.
+* **To the server** (the helper, the local server and the handlers): TLS with `X25519MLKEM768` when the server terminates TLS itself and the client offers it, as Node does. A proxy in front that terminates TLS decides for itself.
+* **SSH** (the local server and the relayed service): the key exchange is `mlkem768x25519-sha256` for OpenSSH 9.9 and later, `sntrup761x25519-sha512` for 9.0 to 9.8, and classical `curve25519-sha256` before that. Host keys: the hybrid `ssh-mldsa44-ed25519` for OpenSSH 10.6 and later that ask for it or pin it, else Ed25519. User keys: `ssh-mldsa44-ed25519` keys (OpenSSH 10.6's `ssh-keygen -t mldsa44-ed25519`) are hybrid, Ed25519 and RSA keys classical. A classical key only matters to an attacker with a quantum computer at the time of the login, not to one recording traffic.
+* **The local server's HTTP** is plain HTTP on loopback: nothing leaves the machine.
 
 ## 1. Setting up
 
@@ -182,7 +201,7 @@ Teammates reach the fs's repos with stock git over SSH through the zen-serve ser
    id = "…"             # the topic id of svc/git, hex
    mode = "tcp"
    listen = "0.0.0.0:2222"
-   window = 1048576     # svc.md §7.2's advice for SSH
+   window = 16777216    # 16 MiB: large pushes run 2–2.5× faster than at 1 MiB (§8)
    resume = true        # handlers take over from each other
    idle_secs = 600      # git can be quiet for a while (counting objects)
    ```
@@ -233,13 +252,24 @@ zen-git key add zen://<host>/<fs> ~/.ssh/id_ed25519.pub --device my-device.json
 
 ## 8. Costs
 
-These are measured in [STATS.md](STATS.md) §5.8.
-* Each git command that reaches zen starts the helper (Node with the client's wasm, about 90–120 MB peak).
-* A push also starts the hook, a second process of the same size. Its sign-in resumes the vault's session, so the server signs no new challenge.
-* This repository's history (584 commits, 3.5 MB packed) pushes in about 1.8 s and clones in about 1.1 s. A plain `git clone` of it from a local bare repo takes 0.33 s.
-* **The local server** idles at about 75 MB, and peaks at about 130 MB serving this repository's history. Over SSH a clone takes 1.2 to 1.6 times its HTTP clone (the SSH engine runs in wasm, restored at each step).
-* **The relayed service:** each handler idles at about 90–100 MB, and peaks at about 140–170 MB serving a 6 MB clone. That clone takes 2.2–2.9 s, about 3–4× a `git-remote-zen` clone of it: every SSH step is a transaction through the server.
-* **The worker** keeps up with a push every 100 ms: about one repack per 16 pushes, each under a second or so, at 190–230 MiB peak. The live packs stay within 1.15× of one full `git repack -a -d`.
+Measured by `packages/git/test/bench.test.ts` on a release zen-serve on the same machine (4 cores), against plain git to a local bare repo ([STATS.md](STATS.md) §5.8, with CI's runner too). The medians of two runs of three:
+
+| | This repository (651 commits, a 4.6 MB pack): push / clone / fetch | A synthetic repo (2,000 commits, an 89 MB pack): push / clone / fetch |
+|---|---|---|
+| plain git, `file://` | 0.4 / 0.4 / 0.03 s | 1.5–1.7 / 1.7–1.8 / 0.03 s |
+| `git-remote-zen` | 1.9–2.1 / 1.2–1.3 / 0.4 s | 6.3–7.1 / 4.0–4.5 / 0.4 s |
+| `zen-git serve`, SSH | 1.7–2.1 / 0.6–0.7 / 0.2 s | 7.1–8.3 / 1.8–2.1 / 0.2 s |
+| `zen-git serve`, HTTP | 1.7–2.0 / 0.5–0.6 / 0.1 s | 5.6–6.3 / 1.6–1.8 / 0.1 s |
+| `zen-git relay` | 3.0–3.1 / 0.9–1.0 / 0.4 s | 30–38 / 7.0–7.9 / 0.4 s |
+
+(The fetch is of 10 new commits. Clones through the local server and the relay find their mirror synced already; a `git-remote-zen` clone starts from another member's empty cache.)
+
+* **Each git command that reaches zen starts the helper**, Node with the client's wasm: about 0.4 s for a small fetch, and 90–120 MB peak. A push also starts the hook, a second process of the same kind (its sign-in resumes the vault's session), which grows to about 190 MB for an 89 MB pack.
+* **The local server** peaks at about 110–145 MB. Its HTTP clone is near plain git's on the large repo; over SSH a clone takes 1.1–1.3 times its HTTP clone (the SSH engine runs in wasm).
+* **The relayed service** runs every SSH step as a zen-db transaction through the server (STATS §5.5). Small fetches and pushes cost about what the helper's do. A large push is bound by the service's `window`: at 1 MiB each SSH channel's window is about 98 KB, and every window adjust waits on a commit, so the 89 MB push takes 34–44 s (about 2.5 MB/s); at the 16 MiB of §7.1's example it takes about 15 s (6 MB/s), and 16 s at 4 MiB. A step reads all the channel data it holds as the handler consumes it (svc.md §7.2), which made the larger window pay; before that, 16 MiB took 23 s. Each connection may then keep up to 16 MiB of unacked input in the server's store, not in memory: a handler peaked at 150–180 MB and zen-serve at 290–330 MB at every window tried. Push the largest histories with `git-remote-zen` (6–8 s). A handler peaks at about 130–190 MB.
+* **Disk:** each mirror is about the size of a plain bare repo. The server stores about the pack's bytes per repo. Relayed connections' data is written to the server's store and cleared as it flows, so the embedded store's file keeps the freed pages: it grew 16 MB more than the helper's for this repository's push and clone, and 42 MB more for the large repo's. The space is reused later (spec/OPS.md §9).
+* **zen-serve** grows to its page cache (`[storage] cache_bytes`, 256 MiB by default) plus about 130 MB under these runs.
+* **The worker** keeps up with a push every 100 ms: about one repack per 16 pushes, each under a second or so, at 190–230 MiB peak (the debug server). The live packs stay within 1.15× of one full `git repack -a -d`.
 
 ## 9. Not supported
 
@@ -264,6 +294,7 @@ These are git.md §12 and TECH_DEBT TD-GIT-SCOPE:
 * **`Permission denied (publickey)` from the relayed service:** the key isn't in `zen-git key list`, its member left the ACL or has no fs `read`, or its row's signature isn't its member's. A handler logs why (`login refused: SHA256:…: …`).
 * **`zen: forbidden: receive-pack needs fs write` from the relayed service:** the key's member has fs `read` only.
 * **`zen: the git service's handler changed mid-command; run it again`:** a handler stopped or died during the command (§7.4). Run it again.
+* **A large push through the relayed service is slow:** check the service's `window` (16777216 in §7.1; at 1048576 a large push runs at about 2.5 MB/s, §8), or push it with `git-remote-zen`.
 * **HTTP 401 from the local server:** no token was given, or it isn't in `tokens`: run `zen-git token --url …` again. **421:** the URL's host isn't `localhost`, `127.0.0.1` or a name given with `--allow-host`.
 * **The live packs keep growing:** no worker runs for the fs (§4), or its member lacks the scheduler's grant (run `zen-git setup` again).
 * **`ZEN_GIT_DEBUG=1`** prints the stack of an unexpected error. For the worker it also logs each failed repack attempt and each retried commit.

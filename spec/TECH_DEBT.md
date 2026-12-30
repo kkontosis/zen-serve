@@ -164,6 +164,18 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 * **Why deferred:** A hole is a format change (manifests, readers, the writer, the replica), out of place in a step about zen-ublk.
 * **What it would take:** a zero-extent entry in v3 manifests and pages (a length with no chunk, formats.md §11.3 and §11.6), which readers fill with zeros and the server never references; the writer emitting one for whole zero chunks (detected when cutting); the replica's handle passing zero extents through (`Edit.zeros`) as holes; `SEEK_HOLE`/`SEEK_DATA` in zen-mount; vectors; and a leakage note (the server sees where the holes are and how long they are).
 
+## TD-FS-GC-BACKLOG
+
+* **Status:** open
+* **Context:** Content released by superseded versions is kept, and counted in the fs's quota, until `limits.chunk_grace_secs` (default 24 h) has passed since its release (fs.md §4.1). So what an fs stores is its live data plus everything sealed and released within the last grace period. A file edited by many small flushes under CDC makes that large: each `fsync` of a disk image re-cuts about 3 chunks and their pages (docs/BLK.md §8). In `devices-bench`, a 1 GiB image under CDC stored 16.4 GB, 21 GB, 27.6 GB and 67.9 GB at the stop in four runs of the same workload. How much is stored depends on how many flushes the runner manages. The 67.9 GB run (52638189957) filled the runner's disk. Nothing slows a writer as released content piles up; only the quota refuses it.
+* **Why deferred:** Found by a bench in milestone 10 step 10.9, outside that milestone's scope. The grace exists so that chunks uploaded in one commit and referenced by a later one survive (fs.md §4.1). The advice for image files is already `chunking: fixed` (spec/OPS.md §7).
+* **What it would take:**
+  1. **A bench of storage over time:** a sustained CDC write load, then idle past a short grace, to check that storage returns to the live data and to measure the backlog against the write rate.
+  2. **Then, if needed:**
+     * a quota or disk-headroom check that counts released content separately, so a full disk is refused cleanly
+     * a shorter grace for content released by a version (as opposed to an upload not yet referenced)
+     * or back-pressure on flushes past a released-bytes budget
+
 ## TD-FS-CDC-HUGE
 
 * **Status:** open
@@ -187,6 +199,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
   * **Decoded pages as objects:** a v2 page decodes to 5,624 separate `Uint8Array` ids (wasm's `decodeAnyPage`), about 1 MB of heap per 90 KB page, and every edit of a large file decodes and builds a few of them. A compact form (one buffer of ids, lengths in a typed array) would cut that about 10×.
   * **wasm linear memory** never shrinks: one large operation sets the floor for the process's life.
   * **zen-mount under an image workload:** after step 6b, the peak is what the benches show (docs/BLK.md §8); the JS heap's churn from page decoding is most of what is left. A large file through it peaks at 465 MiB writing and 296 MiB reading (STATS.md §7.3).
+  * **git** (milestone 10 step 9, STATS §5.8, a release server): the helper and the hook are Node with the client's wasm, 90–130 MB on this repository's history, and grow with the pack: a clone's helper to 173–180 MB and the hook to 186–194 MB for an 89 MB pack, though both stream it to and from files. The local server peaks at 107–147 MB, a relay handler at 128–186 MB, zen-serve at its page cache plus about 130 MB. What grows in the hook and the helper (the upload and download pipelines, or wasm memory kept) isn't measured yet.
   * **The server, what's left:** a signed-in client that stalls a commit's body holds its share of `commit_buffer_bytes` until the connection drops (no body read timeout), so enough of them make the node's commits wait; relayed connections' windows (STATS.md §2.1); FoundationDB's client library, measured at 1,091 MiB in zen-serve under 16 writers (206–324 MiB under one; STATS.md §7.1), with no setting of ours. The cache default is a hedge: large-file throughput was the same from 64 MiB up, and metadata-heavy loads weren't measured.
   * **The client's buffers under many uploads:** 3 commits of up to `max_commit_bytes` in flight per upload, so 16 uploads in one process held 1.4 GiB of buffers (STATS.md §7.3). A process-wide budget would bound it.
   * **The Loro kept state:** a document's whole snapshot is one record in memory (zendb.md §20).
@@ -391,6 +404,18 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 * **Why deferred:** Milestone 5.5 builds the relay and its engines; certificates come from outside, as they do for most servers behind a separate ACME client. The apps' tests make their own.
 * **What it would take:** An ACME client (RFC 8555) run by a handler, so the account key and the certificate's key stay with the members. The challenge is answered through a relayed service: HTTP-01 through a `tcp` service on port 80, or TLS-ALPN-01 (RFC 8737) by the `tls()` layer on the service's own port, answering `acme-tls/1` with the challenge certificate. Renewal runs under a leader lease (one handler of the fs renews), writes the new pair to the app's row, and `serve()` picks it up for new connections without a restart (a layer that re-reads its certificate). Tested against Pebble.
 
+## TD-SVC-THROUGHPUT
+
+* **Status:** open
+* **Context:** A relayed connection moves about 3 MB/s each way at the default `window` (STATS §5.5 and §5.8): one step in flight per connection, every step a transaction that stores the input, runs the handler and commits its output, and the TLS and SSH engines restored from their sealed state at each step. Milestone 10's git bench pushed an 89 MB pack through `zen-git relay` in 30–38 s, against 6–7 s through `git-remote-zen` and the local server; at `window = 16777216` it took 23 s.
+* **Fixed in milestone 10 (step 10.9b):** an SSH step read at most 32 KiB of channel data, whatever input it held, since unread data is kept in the sealed state (at most 90,000 B). A step now reads on through its input as the handler consumes data (svc.md §7.2), within the same bound. The 89 MB push then takes about 15 s at `window = 16777216` and 16 s at 4 MiB, and GIT.md's service example uses 16 MiB.
+* **What remains:**
+  * **The commit per step,** about 5 ms, and a few round trips per step (§5.5).
+  * **The SSH channel window at the default `window`** (98 KB at 1 MiB): each window adjust waits on a commit and a round trip, so a bulk transfer runs at about 2.5 MB/s there, with or without the fix (the push 34–44 s; echo's `cat` 2.3–2.7 MB/s).
+  * **TLS's bound,** 16 KiB of unread plaintext per step (§7.1), which reading on doesn't cover.
+* **Why deferred:** The relay's guarantees rest on the step being a transaction: a successor takes over from the last committed step, and a step that runs twice is invisible (svc.md §4, §6). Raising throughput without weakening them is a design of its own, and the services built so far (echo, mail, git's fetches and small pushes) don't need it.
+* **What it would take:** In order of cost: SSH channel windows sized for bulk services by default, rather than a tenth of `window`; the same reading on for TLS; a handler that keeps its engine live while it holds the connection, restoring from the state only on a takeover (as `listen()` does); input acked in larger batches; and two steps in flight per connection, the second waiting on the first's commit.
+
 ## TD-SVC-UDP
 
 * **Status:** open
@@ -550,9 +575,9 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 ## TD-GIT-REF-POLICY
 
 * **Status:** open
-* **Context:** Branch protection, force-push rules and protected tags are cooperative (git.md §10). The local server and the relayed service's handlers enforce a repo's rules for pushes through them, but a member with fs `write` can write any ref with a client of their own: refs are sealed rows, so the server can't read them to check a rule.
+* **Context:** There are no ref rules: no branch protection, force-push rules or protected tags (git.md §10). The local server and the relayed service's handlers run `receive-pack` with git's defaults. Rules enforced there would only be cooperative: a member with fs `write` can write any ref with a client of their own, since refs are sealed rows the server can't read to check a rule.
 * **Why deferred:** Enforcing them needs a party that can read refs and that every push must pass through. The server can't read them, and a handler as the only writer would take fs `write` away from members.
-* **What it would take:** Either a protected ref's row signed by a party the rules name (members' clients then refuse refs without a valid signature, which detects a rogue push rather than preventing it), or one fs per protection level, with only the handler holding `write` on the protected one.
+* **What it would take:** For pushes through the local server and the handlers, a rules table in the `git` database (signed by an admin, as `ssh_keys` rows are by members) checked by the hook before its transaction. To bind every writer, either a protected ref's row signed by a party the rules name (members' clients then refuse refs without a valid signature, which detects a rogue push rather than preventing it), or one fs per protection level, with only the handler holding `write` on the protected one.
 
 ## TD-ACL-VALUE
 

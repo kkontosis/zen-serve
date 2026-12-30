@@ -2,7 +2,7 @@
 
 The TypeScript client of zen-serve, for Node 22+ and browsers (`packages/client`). Every format and algorithm runs in the WASM build of zen-core (`crates/zen-wasm`, `@zen/wasm`), and so does the CBOR wire encoding, through zen-proto: the client and the server share one definition of every byte. The server only ever sees ciphertext and opaque ids.
 
-`zen-mount`, a FUSE mount of a zen-serve filesystem, is in [§9](#9-zen-mount). The packages on top of the client have their own docs: `@zen/db` (tables, indexes, transactions, the broker, CRDT tables) in [DB.md](DB.md), `@zen/loro` (Loro documents on a topic, with snapshots and offline edits) in [DB.md §20](DB.md#20-loro-documents), `@zen/fs` (the local replica) in [§8](#8-the-filesystem) below, and `@zen/svc` (handlers of relayed TCP services) in [§11](#11-relayed-services-zensvc).
+`zen-mount`, a FUSE mount of a zen-serve filesystem, is in [§9](#9-zen-mount). The packages on top of the client have their own docs: `@zen/db` (tables, indexes, transactions, the broker, CRDT tables) in [DB.md](DB.md), `@zen/loro` (Loro documents on a topic, with snapshots and offline edits) in [DB.md §20](DB.md#20-loro-documents), `@zen/fs` (the local replica) in [§8](#8-the-filesystem) below, and `@zen/svc` (handlers of relayed TCP services) in [§11](#11-relayed-services-zensvc). Git over zen-serve (`@zen/git`: `git-remote-zen`, `zen-git serve` and `zen-git relay`) is in [GIT.md](GIT.md).
 
 ## 1. Building
 
@@ -442,8 +442,11 @@ const h = serve(db, {
     }
     for (const e of c.events) if (e.type === 'exec') { /* e.ch, e.command: keep it in c.state */ }
     for (const ch of c.channels) {
-      const n = ch.write(ch.data);                   // a cat: write what fits, ack that much
-      ch.ack(n);
+      for (let d = ch.data; d.length; d = ch.data) { // a cat: write what fits, ack that much
+        const n = ch.write(d);
+        ch.ack(n);                                   // may read on: ch.data can refill
+        if (n < d.length) break;
+      }
       if (ch.eof && ch.data.length === 0) { ch.exit(0); ch.close(); }
     }
   },
@@ -456,7 +459,7 @@ const h = serve(db, {
   * **`ssh-mldsa44-ed25519`**, ML-DSA-44 and Ed25519 together, is the post-quantum one: `ssh-keygen -t mldsa44-ed25519 -N ''` (OpenSSH 10.6 or later), or `sshGenerateHostKey('ssh-mldsa44-ed25519')` from `@zen/svc-wasm` on any machine. Only OpenSSH 10.6 and later can use it.
   * **Both:** `hostKey: [ed25519Pem, hybridPem]`. The engine offers the hybrid first, each client takes its own first choice, and rekeys keep the first exchange's. OpenSSH 10.6 lists the hybrid last by default, so it takes Ed25519 unless its `known_hosts` holds only the hybrid's line for the host, or it is told `HostKeyAlgorithms=ssh-mldsa44-ed25519`. Hand out the hybrid's line (`sshHostKeyLine(pem)`) to users of 10.6 and later, and the Ed25519 one to the others.
 * **The key exchange** is post-quantum by default: OpenSSH 9.9 and later get `mlkem768x25519-sha256`, 9.0 to 9.8 (Ubuntu 24.04's 9.6 among them) `sntrup761x25519-sha512`, and older clients `curve25519-sha256`. `kex` narrows or reorders them, by any of their names.
-* **Events and channels.** `c.events` holds this step's `open`, `exec` (with `command`), `shell`, `subsystem` (with `name`), `data`, `eof` and `close`. A command comes only once, in its event, so keep it in `c.state` with whatever else a channel needs. `ch.data` is what the client sent and the handler hasn't acked; `ch.ack(n)` consumes it, which opens the client's window. `ch.write()` and `ch.stderr()` return how much they took: what the client's window takes, what fits the engine's 16 KiB queue, and what fits the step's output. Keep the rest (a `cat` simply doesn't ack it). `ch.exit(code)`, `ch.end()` and `ch.close()` follow what is queued. `c.disconnect()` ends the connection.
+* **Events and channels.** `c.events` holds this step's `open`, `exec` (with `command`), `shell`, `subsystem` (with `name`), `data`, `eof` and `close`. A command comes only once, in its event, so keep it in `c.state` with whatever else a channel needs. `ch.data` is what the client sent and the handler hasn't acked; `ch.ack(n)` consumes it, which opens the client's window. Once a channel's data is all acked, the step reads on through the input it already holds (svc.md §7.2), so `ch.data` may hold more: loop while it does, as the example, to take a step's whole input rather than 32 KiB of it. `ch.write()` and `ch.stderr()` return how much they took: what the client's window takes, what fits the engine's 16 KiB queue, and what fits the step's output. Keep the rest (a `cat` simply doesn't ack it). `ch.exit(code)`, `ch.end()` and `ch.close()` follow what is queued. `c.disconnect()` ends the connection.
 * **Environment variables.** `ssh({env: ['GIT_PROTOCOL']})` names the variables a channel's `env` request may set (none by default). Each reaches the handler once, as an `env` event (`e.ch`, `e.name`, `e.value`) before the channel's `exec`; keep it in `c.state` if it matters later. Other variables, values over 256 bytes, and `env` after `exec` are refused. OpenSSH sends them from `SendEnv` and `SetEnv`; git's ssh sends `GIT_PROTOCOL` for protocol v2.
 * **Waking.** `c.wakeOn(key)` registers keys as `RawStep.wakeOn` does, so `h.wake(key)` runs the handler without input: for a channel whose command produced output elsewhere.
 * **When the handler runs.** On every step, since a window adjust carries no event but lets a writer go on. A step whose writes were cut short by `out_window`, or that acked data while the engine held input back, runs again at once. Once the engine has ended (the client disconnected, or a protocol error, sent as DISCONNECT and reported through `onError`), the connection is closed without the handler.

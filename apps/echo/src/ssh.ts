@@ -127,9 +127,13 @@ export async function sshEcho(c: SshStep, tx: DbTransaction): Promise<void> {
 async function run(c: SshStep, tx: DbTransaction, ch: SshChannel, st: Chan): Promise<void> {
   switch (st.kind) {
     case 'cat': {
-      // The unacked input is the backlog: the client's window holds it.
-      const n = ch.write(ch.data);
-      ch.ack(n);
+      // The unacked input is the backlog: the client's window holds it. An
+      // ack may read on (svc.md §7.2): go on while all of it is written.
+      for (let d = ch.data; d.length; d = ch.data) {
+        const n = ch.write(d);
+        ch.ack(n);
+        if (n < d.length) break;
+      }
       if (ch.eof && ch.data.length === 0) st.exit = 0;
       return;
     }

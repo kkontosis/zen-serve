@@ -723,6 +723,126 @@ On the user's "go": a `spec:` commit if needed, then code and docs. Log the step
   * **Measured** (STATS §5.10; a shared VM, about 30% noise): natively a user identity's key 74–114 ms, a trust-root signature 0.56–0.86 s, verifying 0.64–0.97 ms; in WASM 100–135 ms, 0.77–1.03 s, 1.3–1.7 ms. `zen_wasm_bg.wasm` 2,943,583 B, 792,817 gzipped.
   * **Checks:** fmt; clippy `-D warnings` (the workspace with all features and default, zen-core `--no-default-features`, wasm32 for zen-wasm and zen-core); `cargo test --workspace --features zen-server/test-utils` exit 0 (after the keccak bump too); zen-ublk's FUSE device tests (2); `scripts/build-wasm.sh`; `npm run check`; `npx vitest run packages/client packages/svc packages/git packages/sw apps/echo` 3× (366 passed, 11 skipped each time); the full suite once (751 passed, 23 skipped); Playwright (25 passed, 1 skipped). The release server is 10,457,048 B (+25 KB).
   * **`docs:`:** STATS §5.10 (new), §1.3, §4, §4.1, §5.2 and §5.9 (keccak); CLIENT.md (ACL updates and signed headers); spec/OPS.md §11 (new, SLH-DSA pitfalls) and §10's limits; this log. Next: push, and confirm CI green on both runs.
+  * Pushed through f368981; PR #92's title and description cover the step. **CI green on both runs of f368981** (`client`, `devices`, `fdb`, `pure-rust`, `rust`; the benches and `openssh-pq` skipped). **Step 10.8 is done;** PR #92 waits on review and merge. This line reaches `docs/MILESTONE-10.md` with the next step's restart from main.
+  * **Next, on the user's word:** once PR #92 is merged, restart from main by fast-forward, and plan step 10.9 (the benches and the outcome).
+  * **The 02:26 check-in** (trig_017uZ4ouj7ExqG8NFRAWvNSd) found nothing new: PR #92 is open, its head is f368981, it is mergeable (clean), and it has no reviews or comments. Plan mode was on, so no further check-in was set.
+  * **Once plan mode ends:** if PR #92 is still open, set the next check-in about 4 h on (the second of at most 3 empty ones in a row).
+  * **On approval of this plan:** nothing is implemented. Step 10.9 is planned in detail here only on the user's word, after PR #92 merges (restart from main by fast-forward, copying this file to `docs/MILESTONE-10.md`).
+  * A second check-in was set for 11:55 UTC (trig_0181oFDUZa494fNr8Ty8XYgG).
+* **Step 10.9** (benches, docs/GIT.md, the outcome):
+  * **The user said "plan"** (after compacting, 2026-12-29). PR #92 is still open (f368981, green, clean), so this is planned on its branch, in plan mode. Planned in detail below ("Step 10.9 in detail").
+  * **On approval of this plan:**
+    1. Wait for the user's merge of PR #92. Then restart from main by fast-forward, and cancel any pending check-in for #92.
+    2. Copy this file to `docs/MILESTONE-10.md`, commit `docs: step 10.9 plan`, push, open a new PR, and subscribe.
+    3. Stop there: the bench and the docs start on the user's next "go".
+  * **Approved** (the user). PR #92 was still open then, so item 1 waits on its merge. The PR's subscription and the 11:55 check-in stay on.
+  * **The user said "Merged PR 92",** but GitHub still showed it open and unmerged, and `main` still at 3f48957, including 20 s later. I asked the user to check it; nothing was changed.
+  * **The 11:55 check-in** (trig_0181oFDUZa494fNr8Ty8XYgG) found the same: PR #92 open, head f368981, mergeable (clean), no reviews or comments, `main` at 3f48957. Plan mode was on, so no further check-in was set.
+  * **Once plan mode ends:**
+    1. Re-check PR #92.
+    2. If it is merged, do this step's "On approval" items 1–3.
+    3. If it is still open, tell the user once that the merge hasn't reached GitHub. Set the third and last check-in about 4 h on; if that one finds nothing new too, stop and say so once.
+  * The third check-in was set for 03:02 UTC, then cancelled: **PR #92 merged** (the user, 2026-12-29 23:02 UTC, d35fbed). **Step 10.8 is done.** The PR's subscription ended with the merge.
+  * Restarted from main by fast-forward (d35fbed); this file copied to `docs/MILESTONE-10.md`, which brings in the lines since f368981; the plan committed, pushed, a new PR opened and subscribed. Next, on the user's "go": the bench (item 1 of "Step 10.9 in detail"), then CI's job and the docs.
+  * **Go** (the user). The checkout here was shallow again, so it was unshallowed (`git fetch --unshallow`, 651 commits).
+  * **The bench,** `packages/git/test/bench.test.ts` (`test(git):` ea9ce34), as item 1 says, plus:
+    * **10 new commits pushed, then fetched,** rather than a fetch of nothing, so the fetch moves data.
+    * **Disk per path over all its runs,** not per push: `du` of the store moves in steps (redb grows its file in regions), and the trial run read 0 for three paths' pushes and 65 MB for the relay's. The bench now loops path-outer, and logs the store's growth per run of each path, the packs' logical bytes, the mirror's size, and zen-serve's RSS after each run.
+    * **Options for looking closer:** `ZEN_GIT_BENCH_PATHS` (a subset), `ZEN_GIT_BENCH_WINDOW` (the relay's `window`) and `ZEN_GIT_BENCH_KEEP` (a copy of the store at the end).
+    * The synthetic repo has 20 incompressible files, not 20 per 100 MB: `round((MB − 20) / 4)`, so 89 MB packed at the default.
+  * **`ci:` 36b1597:** `files-bench` checks out the whole history, installs `openssh-client`, and runs the bench after the other benches.
+  * **Run twice here** (the release server, 10,457,048 B; 4 cores, Xeon 2.8 GHz; git 2.43.0, OpenSSH 9.6p1, Node 22.23): both passed, in 388 s and 353 s. The figures are in STATS §5.8. With `ZEN_BENCH` unset, both tests were skipped.
+  * **Negative control:** an `update-ref -d refs/heads/main` on each clone before the check failed both tests (`git rev-parse refs/heads/main … exited 128`). The line was removed, and the file compared clean against its copy.
+  * **What the bench found:**
+    1. **The relay pushes at about 3 MB/s:** the 89 MB pack took 30–38 s, against 6–7 s through the other ways in. That is the relayed-service throughput milestone 5.5 measured (2.7 MB/s for an SSH `cat`, STATS §5.5): every step a transaction, and SSH channel windows of 98 KB at `window = 1048576`. At `window = 16777216` the push took 23 s. Not a fault of this milestone: recorded as **TD-SVC-THROUGHPUT** (new), with GIT.md's advice to push large histories through `git-remote-zen`. Clones and small commands are fine.
+    2. **The relay grows the store's file 3–4× more than the other paths** (21–23 MB against 5.5 MB per run on this repository). Not a leak: a key tally of the store (a scratch tool over `zen_store::embedded`) after a relayed run and after a helper run found the same live data, 15.1 and 15.0 MB. The relay's input and output records are written and cleared, and redb keeps the freed pages; over four relayed runs of the large repo the file grew by 11, 12, 12 and 0.4 MB. Logged in OPS §9.
+    3. **The hook and a clone's helper grow with the pack** (to about 190 and 180 MB for 89 MB), though both stream it. Not separated yet; recorded in TD-MEMORY.
+    4. **zen-serve grows to its page cache** plus about 130 MB (330–387 MB): `cache_bytes`, as OPS §6 says.
+    5. **A wrong claim in the spec:** git.md §10 and TD-GIT-REF-POLICY said the local server and the handlers enforce a repo's ref rules. There are none: they run `receive-pack` with git's defaults. Corrected in `spec:` 2d91e29; TD-GIT-REF-POLICY now says what a rules table would take.
+  * **`docs:`:** GIT.md (a new opening section "Which way in": the three ways side by side, what each trusts, the post-quantum status of each; §8 costs from the release bench; a troubleshooting line); STATS §5.8 (the bench, three tables, the reading; the earlier debug-server figures kept, labelled); OPS §9 (four pitfalls); TECH_DEBT (TD-SVC-THROUGHPUT new, TD-MEMORY's git line, TD-GIT-SCOPE read and unchanged); CLIENT.md's link; README and DESIGN-3 §6 item 10 done; the Outcome below; this log.
+  * **CI:** dispatch run 52638189957 (`files_gib` 1, since only the git bench's figures are wanted) runs `files-bench` on 36b1597.
+  * Committed 94d250d (`docs:`) and pushed; PR #93's description covers the step. **CI green on both runs of 94d250d;** PR #93 mergeable (clean). The 23:55 check-in found nothing to act on.
+  * **The `files-bench` dispatch passed** (run 52638189957, job 162893055090; git 2.56.1; one run of three). On CI's runner:
+
+    | | This repo (654 commits, 6.0 MB): push / clone / push 10 / fetch | Synthetic (89 MB): push / clone / push 10 / fetch |
+    |---|---|---|
+    | plain git | 0.25 / 0.23 / 0.02 / 0.02 s | 0.69 / 0.71 / 0.02 / 0.02 s |
+    | `git-remote-zen` | 1.19 / 0.74 / 0.50 / 0.26 s | 3.27 / 2.12 / 0.52 / 0.27 s |
+    | `zen-git serve`, SSH | 1.16 / 0.45 / 0.42 / 0.15 s | 4.00 / 1.08 / 0.42 / 0.15 s |
+    | `zen-git serve`, HTTP | 1.02 / 0.28 / 0.33 / 0.06 s | 3.19 / 0.84 / 0.35 / 0.06 s |
+    | `zen-git relay` | 2.10 / 0.64 / 0.53 / 0.27 s | 21.4 / 4.91 / 0.53 / 0.27 s |
+
+    Peak RSS there: the helper 99–201 MB, the hook 142–211 MB, the local server 114–158 MB, the handler 150–189 MB, zen-serve up to 404 MB. These go into STATS §5.8 with the next commit.
+  * **The user chose to fix the relay's throughput here** ("Fix it here"), not to leave it as debt.
+  * **Profiled** (a temporary timer in `serve()`'s step, reverted after; the synthetic push through one handler):
+    * At `window = 1048576`: 3,400 steps of 26 KB on average (median 33 KB). Each step takes 5.4 ms, about 4 of them the commit; the handler's own work is under 1 ms. Between steps, 4 ms waiting for input.
+    * At `window = 16777216`: about 1 MB of input waits at every step, and the steps still take **25 KB** each. So the window isn't the limit.
+    * **The cause: the SSH engine reads at most 32 KiB of unread channel data per step** (`UNREAD_MAX`, svc.md §7.2), because unread data is kept in the sealed state, and a state is at most `max_value_bytes` (90,000). The handler consumes it, and the engine reads nothing more until the next step, a commit later. So a relayed SSH connection moves at most 32 KiB per commit: about 3 MB/s, whatever the window.
+    * A trial with the bound at 256 KiB broke the push (the relay disconnected: unread data past the state's limit). Reverted, and the wasm rebuilt.
+  * **The fix:** planned below ("Step 10.9b in detail"). **Approving it is the "go" for its implementation.**
+  * **Approved** (the user, after a worker restart). Implementation started: the `spec:` commit first, with this file copied to `docs/MILESTONE-10.md`.
+  * **`spec:` 78174a7** (svc.md §7.2, "Reading on within a step"; amended once with this log before its push), pushed. **The user asked whether to compact: yes.**
+  * **After compacting, on the user's "go":** the code of "Step 10.9b in detail", in order: zen-svc's `read_on` and its Rust tests; zen-svc-wasm's `readOn`; `@zen/svc`'s `Step` and `Channel.ack`; `GitChannel`'s write loop; the TS tests; the four negative controls; the measurements; the docs (with the CI runner's table above into STATS §5.8). The working tree is clean; the earlier trial (UNREAD_MAX at 256 KiB) and the step timer were reverted, and the wasm and the zen-git bundle rebuilt from the clean sources. The profile's helper scripts are in the scratchpad (`gbtab.py`, `profsum.py`, `keytally/`).
+  * **Go** (the user, after compacting, 2026-12-30). Plan mode came on with it, so **approving this plan is the go for 10.9b's code**, as "Step 10.9b in detail" says, starting with zen-svc's `read_on`.
+  * **Approved** (the user). **The code** (`svc:` f8b4957, `git:` f01ff75, after `spec:` 78174a7):
+    * zen-svc: `read_on(buf, now)` and its data-only read (each packet opened on a copy of `rx`, kept only if it is CHANNEL_DATA and fits the 32 KiB bound); `MSG_CHANNEL_DATA` made crate-public. zen-svc-wasm: `readOn`.
+    * `@zen/svc`'s `ssh()`: the step keeps its input; `Channel.ack` reads on once its channel has nothing unread and refreshes every channel's data; `inAck` is everything read; `again()` uses the last read's `held`.
+    * **Found by echo's bench, and added:** a step that read on steps again when data it read on is still unread at its end. Echo's `cat` looks at `ch.data` once per step, so data read on after its look waited for input that never came (the client sent its last packets, then waited for the echo): the bench timed out with nothing echoed in every run, though the client had consumed all 20 MB (its window adjusts summed to 20,929,728). Echo's `cat` (`apps/echo/src/ssh.ts`) and CLIENT.md's example now loop while an ack refills `ch.data`.
+    * `listen()`'s input buffer no longer compacts in place (`copyWithin`), since a step reads its view after the handler awaits.
+    * `GitChannel` writes to git's stdin in a loop until 1 MiB waits in the pipe, then waits for `drain`.
+  * **Tests:** Rust `reading_on_reads_a_step_s_data` (with a restore midway), `reading_on_stops_before_anything_but_data`, `reading_on_waits_out_a_key_exchange`; `local.test.ts` "a step reads on as its data is consumed" (8 MiB to a sink: 171–174 steps and up to 80,640 B in one, against 288 and 32,768 without) and "data read on reaches a handler that looks once per step" (three 32 KiB packets and no EOF, a 20 ms handler); `channel.test.ts` runs its first test also with a fake that reads on 32 KiB at a time, and 2 MB goes in within 3 steps.
+  * **Negative controls,** each run once and restored (the sources compared clean after), each failing its test:
+    1. `read_on` taking any packet: `reading_on_stops_before_anything_but_data`
+    2. `inAck: p.consumed`: the 8 MiB sink test (OpenSSH disconnected: packets read twice break the MAC sequence)
+    3. no `readOn` in `ack`: the sink test's bounds (32,768 at most, 288 steps)
+    4. `GitChannel` one write per step: `channel.test.ts`'s steps (62, not under 16)
+    5. (added) no step for data read on and left unread: the burst test timed out
+  * **Checks:** fmt; clippy `-D warnings` on zen-svc (default and `--all-features`) and zen-svc-wasm (host and wasm32); `cargo test -p zen-svc` 3× (84 passed each); `openssh_pq` against 10.6p1 here (9 of 9); `scripts/build-wasm.sh`; the bundles; `npm run check`; `npx vitest run packages/svc packages/git apps/echo` 3× (137 passed, 7 skipped each).
+  * **Measured:**
+    * echo's bench: the SSH `cat` at 2.3–2.7 MB/s in three runs (2.7 in milestone 5.5): unchanged, bound by its 98 KB channel window.
+    * The relay alone on the synthetic repo, two runs at each `window`: the push 34–38 s at 1 MiB (30–38 before), 16 s at 4 MiB, 15 s at 16 MiB (23 before); the clone 7.4–8.7 s at each. The handler peaked at 151–174 MB and zen-serve at 287–326 MB at every window.
+    * The whole bench once: every path 10–20% slower than its earlier runs (this VM), the relay's pushes 4.5 s and 44 s at 1 MiB.
+    * **So at the default 1 MiB, reading on gains nothing:** each window adjust of a 98 KB channel waits on a commit and a round trip, about 49 KB per 17 ms. The docs now advise `window = 16777216` for git, where the push is 2–2.5× faster.
+  * **`docs:`:** STATS §5.5 (the `cat` line and why) and §5.8 (the relay before and after, and CI's runner table); GIT.md §7.1 (`window = 16777216`), §8 and §10; CLIENT.md (looping on `ch.data`); spec/OPS.md §9; TECH_DEBT TD-SVC-THROUGHPUT (fixed, and what remains: the commit per step, the channel window at the default `window`, TLS's 16 KiB); the Outcome; this log.
+  * **CI green on both runs of f01ff75** (push 52655291938, pull_request 52655297964), every job. The `files-bench` dispatch on f01ff75 (52656165943) is running.
+  * `docs:` 8591667 pushed; PR #93's title and description cover 10.9b. A check-in is set for 02:50 UTC (trig_01RZgJHDTS7cFgLyY2UDAc37).
+  * **`devices-bench` failed in the first dispatch run** (52638189957, on 36b1597, which had no code change from `main`). `bench_file_cdc` ran about 3× slower than its last pass on 0aabe09 (0.6 against 1.9 MiB/s; 11.9 against 4.2 s per dsync write). It stored 67.9 GB of superseded versions (27.6 GB before), and the runner's disk filled (12 MB left). `bench_file_fixed` then failed on the full disk, with "zen-mount's queued writes were refused". One comment on PR #93 says it isn't this PR's; the dispatch on f01ff75 runs `devices-bench` again as its one re-run.
+  * **CI on 8591667 (docs only):** the push run is green. **The pull_request run's `devices` job hit its 20-minute timeout:** `fuse_ext4_round_trip` hung after `fuse_file`'s unmount reported "Device or resource busy; still serving". It is the same code that passed `devices` on both runs of f01ff75 and on the push run of 8591667; milestone 8 saw this test fail on docs-only commits too (a lost lease, not a hang).
+  * **Once plan mode ends:**
+    1. Post one comment on PR #93 about the `devices` hang: the failing job, that 8591667 is docs only and passed the same job in its push run, and that one re-run follows.
+    2. Re-run the failed job once (`rerun-failed-jobs` on run 52657633719). If it hangs again, that is a second failure: tell the user and record it in TECH_DEBT, with no further re-run.
+    3. Update the 02:50 check-in's prompt (that update was cut off by a worker restart). It covers CI on 8591667 after the re-run; the dispatch's `files-bench` (its git bench figures go into STATS §5.8 and the PR's last test-plan box); and its `devices-bench` (log it if it passes; tell the user if `bench_file_cdc` fills the disk again, with no further re-run).
+  * **The dispatch on f01ff75 (52656165943) finished, both benches green.** Item 3's prompt is no longer needed; the check-in stays only as a safety net for the `devices` re-run.
+    * **`devices-bench` passed:** its one re-run, so the failure on 36b1597 was the runner, not the code. `bench_file_cdc` wrote at 0.3 MiB/s with 1.5 s dsync writes, and stored 16.4 GB with superseded versions (67.9 GB in the failed run, 27.6 GB on 0aabe09). The CDC file case's stored bytes swing 4× between runners, which is how it filled the disk once. Recorded as a line under STATS §6.3's CDC file figures (item 4), with no change to the bench.
+    * **`files-bench`'s git bench, after 10.9b** (CI's runner, git 2.56.1, medians of three):
+
+      | | This repo: push / clone / push 10 / fetch | Synthetic (89 MB): push / clone / push 10 / fetch |
+      |---|---|---|
+      | plain git | 0.30 / 0.30 / 0.04 / 0.03 s | 0.85 / 0.93 / 0.04 / 0.03 s |
+      | `git-remote-zen` | 1.54 / 0.98 / 0.69 / 0.35 s | 4.23 / 2.83 / 0.70 / 0.37 s |
+      | `zen-git serve`, SSH | 1.50 / 0.57 / 0.56 / 0.19 s | 5.39 / 1.61 / 0.55 / 0.19 s |
+      | `zen-git serve`, HTTP | 1.31 / 0.36 / 0.47 / 0.09 s | 4.13 / 1.12 / 0.47 / 0.09 s |
+      | `zen-git relay` (1 MiB) | 3.40 / 0.74 / 0.66 / 0.32 s | 24.2 / 5.62 / 0.68 / 0.32 s |
+
+      The relay's large push at the default 1 MiB took 24 s against 21 s on the run before the fix: unchanged, as the 98 KB channel window predicts. This runner was slower than the first one on every path (plain git's push 0.85 against 0.69 s).
+  * **Once plan mode ends**, after items 1 and 2 above:
+    4. STATS §5.8: this table under the CI runner's table, labelled "after step 10.9b"; STATS §6.3: one line on the CDC file case's stored bytes swinging 4× between runs, which once filled the runner's disk (run 52638189957). The log; `cp` to `docs/MILESTONE-10.md`.
+    5. Commit `docs: CI runner's git figures after 10.9b; devices-bench's re-run`, push, tick the PR's last test-plan box (the dispatch passed), and confirm CI on both runs of the new head.
+    6. Then PR #93 waits on review and merge; a safety-net check-in about 50 minutes on.
+  * **The 02:50 check-in** (trig_01RZgJHDTS7cFgLyY2UDAc37) found the state above unchanged: head 8591667, the pull_request run's `devices` job still cancelled (no re-run yet), everything else green, PR #93 open and `unstable`. The dispatch's figures are already in this log (item 4). Plan mode was on, so items 1, 2, 4, 5 and 6 above wait for this plan's approval.
+  * **Approved** (the user). Items 1 and 2 (the PR comment and the re-run) were refused by the session's permission check, not the user; the new head's CI stands in for the re-run. Item 4 done: STATS §5.8's table "after step 10.9b"; the CDC line went into BLK.md's CI notes (where the CDC file's figures are), not STATS §6.3.
+  * Committed 3c1380a and pushed; PR #93's dispatch box ticked, a new box for CI on 3c1380a added. A check-in is set for 09:45 UTC (trig_01X9ore6Y7pxs5zwDmibRUyw).
+  * **CI green on both runs of 3c1380a** (push 52715921395, pull_request 52715927221), every job, `devices` included: so 8591667's `devices` timeout didn't recur. PR #93 is mergeable (clean). **Step 10.9 (with 10.9b) is done, and with it milestone 10;** PR #93 waits on review and merge. This line reaches `docs/MILESTONE-10.md` with the next commit.
+  * **The user asked whether the CDC file's 4× swing in stored bytes is worth worrying about.** Answered: not a correctness bug and not this milestone's, but worth a look. No back-pressure from the collector to the writer, so a write-heavy CDC file could fill a server's disk, and nobody has measured whether storage settles after the grace. No TECH_DEBT entry covers it. I proposed one in PR #93, and a bench of its own later. That is waiting on the user's answer.
+  * **Once plan mode ends:**
+    1. Tick PR #93's box "CI green on both runs of 3c1380a".
+    2. Cancel the 09:45 check-in (trig_01X9ore6Y7pxs5zwDmibRUyw), since CI is green.
+    3. Only if the user says yes, add `TD-FS-GC-BACKLOG` to spec/TECH_DEBT.md: superseded versions pile up faster than the collector frees them under a write-heavy CDC file (16–68 GB for a 1 GiB image in `devices-bench`); nothing slows the writer; whether it settles after `chunk_grace_secs` is unmeasured; the remedy is a bench of storage over time, then back-pressure or a quota if needed. Link it from BLK.md's new line, `cp` this file, commit `docs: TD-FS-GC-BACKLOG`, push, and confirm CI green on both runs.
+    4. Otherwise, PR #93 waits on review and merge; a safety-net check-in about 50 minutes on.
+  * **Approved** (the user). Items 1, 2 and 4 done: the box ticked, the 09:45 check-in cancelled, a safety-net check-in set for 09:58 (trig_01Mbo2Tz2KPdvso8eAcUp9XH). Item 3 still waits on the user's answer.
+  * **The 09:58 check-in** found nothing new: PR #93 open, head 3c1380a, mergeable (clean), no reviews; its only comment is the 01:50 one on `devices-bench`. Plan mode was on, so no further check-in was set.
+  * **Once plan mode ends:** set the second check-in about 4 h on (of at most 3 empty in a row). Item 3 (TD-FS-GC-BACKLOG) still only on the user's yes.
+  * The second check-in is set for 18:16 UTC (trig_0199xmxoJ97qA4ZPHwArCXTt). **The user said yes to the entry.** `TD-FS-GC-BACKLOG` was added to spec/TECH_DEBT.md and linked from BLK.md's line. **A correction to my first answer:** reading `tests/devices.rs`'s `stored_mib` showed the growth is mostly by design, not a collector falling behind. Released content is kept, and counted in the quota, for `chunk_grace_secs` (a day by default), so storage is the live data plus everything sealed in the last grace. CDC flushes of an image amplify that. The entry says so. spec/OPS.md's disk-needs line for `bench_file_cdc` now says up to about 70 GB on CI's runner (it said about 20). Commit `docs: TD-FS-GC-BACKLOG`, then push, and confirm CI green on both runs.
 
 ## Steps (one PR each; each planned in detail before it starts)
 
@@ -2070,6 +2190,164 @@ As the log says: SHAKE-128s, user identities only (`XOF48`), the trust-root sign
 * No version caps (2^64 signatures per key).
 * The SLH key and the public identity are cached per identity, not stored.
 
+## Step 10.9 in detail: benches, docs/GIT.md, the outcome
+
+The last step of the milestone. It adds no feature. It measures the three ways in against plain git on a release server, finishes the guide, and closes the milestone. As in 9.5, a fault a bench finds is logged, and the user chooses whether to fix it here or record it as debt.
+
+**Survey (read-only, this session):**
+* **What is measured so far** (STATS §5.8). Every figure is from the **debug** server, each from a different test and repo:
+  * the helper: `git.test.ts`'s `memory` test, with this repo's history through `ZEN_GIT_BENCH_REPO`
+  * the local server: `serve.test.ts`'s `memory` test, the same repo
+  * the relay: `relay.test.ts`'s `memory` test, a 6 MB synthetic repo
+  * the worker: `repack.test.ts`, with `ZEN_GIT_BENCH_PUSHES`
+
+  No fetch of an incremental push is measured. No repo larger than 6 MB is measured. Nothing runs on CI's runner.
+* **The pieces to reuse:**
+  * `GitWorld` (`packages/git/test/world.ts`)
+  * the helper and hook RSS preload behind `rssLog` (git.test.ts)
+  * `VmHWM` with `clear_refs` for long-running processes (serve.test.ts, relay.test.ts)
+  * `benchkit.ts`'s `peakRss`, `resetPeak`, `du` and `quantile` (packages/client/test)
+  * the release server through `ZEN_SERVE_BIN` (`packages/client/src/testing/server.ts:121`)
+* **CI's `files-bench` job** runs by hand only, with the release server and `ZEN_BENCH=1`. Its checkout is shallow, so this repo's history needs `fetch-depth: 0` there.
+* **Docs still pending:**
+  * GIT.md has no overview comparing the three ways and what each trusts. Each way's own section has its trust note.
+  * DESIGN-3 §6 item 10 and the README still say "in progress".
+  * MILESTONE-10.md has no Outcome.
+  * TD-GIT-SCOPE and TD-GIT-REF-POLICY (spec/TECH_DEBT.md:543, :550) need a final read.
+
+### 1. `test(git):` the bench, `packages/git/test/bench.test.ts`
+
+* **Opt-in:** skipped unless `ZEN_BENCH=1`, as the other benches. It runs with `ZEN_SERVE_BIN` (the release server). The debug server is allowed and stated in the output.
+* **Two repos:**
+  * **This repository's history:** `ZEN_GIT_BENCH_REPO`, by default the checkout itself when it isn't shallow. It is skipped with a message when it is shallow.
+  * **A large synthetic repo, built deterministically from a seed:**
+    * 2,000 commits over 2,000 files, with source-like text that deltas the way code does
+    * plus 20 binary files of 4 MiB from `keystream`, which don't delta
+    * about 100 MB packed; `ZEN_GIT_BENCH_MB` scales it
+    * built once per run into the temp dir, with its disk checked by `checkDisk`
+* **The paths, each against the same repo, each run 3× (median and range):**
+
+  | Path | Push (a new repo) | Clone (an empty cache or directory) | Fetch (10 new commits) |
+  |---|---|---|---|
+  | **Baseline:** plain git to a local bare repo (`file://`) | ✓ | ✓ | ✓ |
+  | **`git-remote-zen`** | ✓ | ✓ (another member, empty cache) | ✓ |
+  | **`zen-git serve`** over SSH | ✓ | ✓ | ✓ |
+  | **`zen-git serve`** over HTTP | ✓ | ✓ | ✓ |
+  | **`zen-git relay`** (one handler, `window = 1048576`) | ✓ | ✓ | ✓ |
+
+* **Memory** (peak RSS for each operation):
+  * the helper and the hook, through the preload
+  * the local server and the handler, through `VmHWM`
+  * zen-serve itself, through `VmHWM`
+* **Disk:** the bytes the server stores per repo (its store dir, through `du`, before and after), and the mirror's size, against the plain bare repo's.
+* **What it asserts:** correctness only (`fsck --strict` and the refs of each clone), never a time.
+* **Its output:** one JSON line per measurement, parsed into STATS's tables by hand.
+
+### 2. CI: `files-bench` runs it
+
+* The job's checkout gets `fetch-depth: 0`, and `openssh-client` is installed for the SSH and relay rows.
+* The step runs `ZEN_BENCH=1 npx vitest run packages/git/test/bench.test.ts` after the other benches.
+* One dispatch run, with its figures in STATS beside the local ones.
+
+### 3. `docs:` the guide and the outcome
+
+* **docs/GIT.md:**
+  * **A new opening section: "Which way in".** A table of the three ways: who uses it, what they install, what it trusts (where plaintext exists: the member's machine, the laptop's mirror, the handler machine), what the server sees, and the protocols.
+  * Then the post-quantum status of each way: TLS's `X25519MLKEM768` to the server, the SSH key exchanges by OpenSSH version, hybrid host and user keys, and the trust roots' SLH-DSA.
+  * §8, costs: the release figures from the bench, replacing the debug ones, with a pointer to STATS.
+  * §9 and §10: anything new the bench turns up.
+* **STATS §5.8:**
+  * a new opening table: the three ways against plain git, on both repos, release server, here and on CI's runner
+  * the earlier debug-server tables stay, labelled as such
+* **The other docs:**
+  * spec/OPS.md §9: pitfalls the bench finds, if any
+  * CLIENT.md: a link to GIT.md
+  * TECH_DEBT: TD-GIT-SCOPE and TD-GIT-REF-POLICY read against the code and updated. TD-MEMORY gets the helper's and the servers' figures.
+  * README: "Milestone 10: done", with links to the outcome, GIT.md and STATS §5.8
+  * DESIGN-3 §6 item 10: "Done"
+  * docs/MILESTONE-10.md: the **Outcome**, as milestone 9's:
+    * what was built, step by step (10.1–10.9)
+    * the differences from the plan: model (b), the repack stall and its fix, the HQC switch and its revert, SHAKE-128s over SP 800-230, the keccak bump
+    * the tests and the negative controls
+    * the measurements
+    * what stays open: TD-GIT-*, TD-ACL-VALUE, TD-HEADER-VALUE, the kanban race and the port-race patch
+  * and this log
+
+### Verification
+
+* `npm run check`.
+* The bench twice here with the release server (`cargo build --release -p zen-server`), and once with `ZEN_BENCH` unset (skipped).
+* **Negative control:** a clone that drops a ref (one `update-ref -d` on the clone before the check) must fail the bench's ref check.
+* The new and changed docs' links resolve (a grep for each anchor named).
+* CI green on both runs; the `files-bench` dispatch run green, its figures logged.
+
+**Defaults chosen (overridable):**
+* **One bench file, opt-in,** run by `files-bench` by hand. It isn't a gate.
+* **About 100 MB for the synthetic repo,** here and on CI.
+* **Plain `file://` git as the baseline,** not a stock sshd or `git daemon`.
+* **A fault found by the bench** is the user's choice: fixed here, or recorded as debt.
+
+## Step 10.9b in detail: a relayed SSH step reads on as its data is consumed
+
+**Context:** the git bench found the relay pushes at about 3 MB/s (21–38 s for an 89 MB pack, against 3–8 s through the other ways in). The profile above places the limit in the SSH engine: one step reads at most 32 KiB of channel data, since what it leaves unread goes into the sealed state, and each step costs a commit (about 5 ms). The fix lets a step read on through the input it already has, as the application consumes data, so the state stays as small as now. It applies to every relayed SSH service (and to `listen()`), not only git. TLS has the same bound at 16 KiB (§7.1); it stays as it is and in TD-SVC-THROUGHPUT.
+
+**The rule** (svc.md §7.2, "Unread channel data", a `spec:` commit): during a step, when the application consumes a channel's data, the engine reads on through the rest of the step's input. It reads only `CHANNEL_DATA` packets, within the same 32 KiB bound of unread data, and stops before any other message, or while a key exchange or a login question is pending. What it stops before is read by the next step, as now. The step's ack is everything read, so a step that runs again reads the same packets again, and the state is unchanged in form and bound.
+
+### Code
+
+* **zen-svc** (`crates/zen-svc/src/ssh/mod.rs`):
+  * `read(buf, now)` gains a data-only mode. In it, each next packet is opened on a clone of `self.rx` (as `scan_ahead` does), and kept (the clone becomes `self.rx`, then `packet()`) only if it is `MSG_CHANNEL_DATA` (94) and fits the unread bound. Otherwise reading stops, without a second decryption of what it keeps.
+  * `pub fn read_on(&mut self, buf: &[u8], now: u64) -> Progress`: nothing while `kex`, `auth.ask` or held replies are pending, or after the end; else the data-only read, the rekey check `input()` makes, and the output. Its events are only `Data`.
+* **zen-svc-wasm** (`crates/zen-svc-wasm/src/ssh.rs`): `SshConn.readOn(buf, now)`, returning an `SshProgress`.
+* **`@zen/svc`** (`packages/svc/src/ssh.ts`):
+  * `SshPrepared` keeps the step's input.
+  * `Step` tracks how far it has read (`p.consumed` plus what it reads on) and whether reading stopped with input left (`held`).
+  * `Channel.ack(n)`: after the engine's `consume`, when that channel has nothing unread, the step reads on (`c.readOn(input.subarray(at), now)`). Its output joins the step's, and every channel view's unread count is refreshed (its cached data dropped).
+  * `finish()`: `inAck` is everything read. `again()` uses the last read's `held`.
+  * `SshChannel.ack`'s doc: after an ack, `data` may hold more.
+* **`@zen/git`** (`packages/git/src/channel.ts`): `GitChannel.step` writes to git's stdin in a loop, while data is there and the stdin's `writableLength` is under 1 MiB, rather than stopping at the first `write()` that returns false (Node's pipe buffer is 16 KiB). Past that, it waits for `drain` and a wake, as now.
+
+### Tests
+
+* **Rust** (`crates/zen-svc/tests/ssh.rs`, the crate's test client):
+  1. 1 MiB sent on one channel at once (a channel window to fit): one `input()`, then `consume` and `read_on` in turn, reads all of it in one engine. The bytes are the client's, and the consumed count is all the input.
+  2. Data, then the channel's EOF, then a second channel's open: `read_on` stops before the EOF. The channel isn't at EOF until the next `input()`, which reads it and reports its event.
+  3. A state taken between two `read_on`s restores, and continues the same.
+  4. During a key exchange (the server's rekey), `read_on` reads nothing.
+* **TypeScript:**
+  * `packages/svc/test/local.test.ts`: OpenSSH `cat` of 8 MiB with a handler that acks all it is given. The steps' count is checked to be under a bound (the 32 KiB rule needs at least 256), and the SHA-256 matches.
+  * `packages/git/test/channel.test.ts`: the fake channel reads on as it is acked, and a 2 MB transfer through `cat` takes a few steps, not one per 32 KiB.
+* **Unchanged and run:** `apps/echo` (its SSH takeover tests, with two kills mid-`cat`), `packages/svc`, `packages/git` (the relay's takeover tests), `cargo test -p zen-svc` (OpenSSH 9.6), and `openssh_pq` against 10.6p1 here.
+* **Negative controls,** each run once and restored, each failing its test:
+  1. `read_on` taking any packet: Rust test 2
+  2. `inAck` without what was read on: the 8 MiB `cat`'s SHA-256 (bytes read twice)
+  3. `ack` not reading on: the steps' bound in `local.test.ts`
+  4. `GitChannel` stopping at the first false `write()`: `channel.test.ts`'s steps
+
+### Measured
+
+* The relay alone on the synthetic repo at `window` 1, 4 and 16 MiB, then the whole bench once.
+* `apps/echo`'s bench (STATS §5.5: the SSH `cat` at 2.7 MB/s), once.
+* One `files-bench` dispatch.
+
+### Docs
+
+* STATS §5.8: the CI runner's figures (above), and the relay's new figures with the earlier ones; §5.5's SSH line.
+* GIT.md §7.1 and §8: the relay's costs and its `window` advice. OPS §9: the relay's throughput line.
+* TECH_DEBT TD-SVC-THROUGHPUT: what the fix did and what remains (the commit per step, TLS's bound).
+* The Outcome and this log, then `cp` to `docs/MILESTONE-10.md`.
+
+### Verification
+
+* fmt; clippy `-D warnings` on zen-svc (default and `--all-features`) and zen-svc-wasm (host and wasm32); `cargo test -p zen-svc` 3×.
+* `scripts/build-wasm.sh`; `npm run check`; `npx vitest run packages/svc packages/git apps/echo` 3×.
+* CI green on both runs; PR #93's description updated.
+
+**Defaults chosen (overridable):**
+* **Data packets only,** and the 32 KiB bound kept, so the state's form and limit don't change.
+* **No new limit per step:** a step reads at most the input it has, which the service's `window` bounds.
+* **The channel window's formula stays** (svc.md §7.2); GIT.md suggests a larger `window` if the measurements show it helps.
+
 ## Verification (each sub-step)
 * **Rust:** `cargo fmt --check`; clippy `--all-targets -D warnings` (default, `--no-default-features`, `--all-features`); the touched crates' tests.
 * **JS:** `scripts/build-wasm.sh`; `npm run check`; the touched suites 3×, then the full `npx vitest run`; Playwright when the browser is touched.
@@ -2082,3 +2360,56 @@ As the log says: SHAKE-128s, user identities only (`XOF48`), the trust-root sign
 * **The remote-helper model** (packs as files) may not support every git feature (shallow and partial clones); the spike says which, and the docs list them.
 * **The local server's mirror is plaintext on disk.**
 * **A relayed handler sees the plaintext** of every repo it serves.
+
+## Outcome
+
+Done. Milestone 10 keeps git repositories in an encrypted fs and serves them to stock git three ways, with the server blind to names, refs, oids and contents:
+* **`git-remote-zen`** (`zen://<host>/<fs>/<repo>`), for a member's own git
+* **`zen-git serve`**, SSH and smart HTTP on loopback, for IDEs, containers and scripts on that machine
+* **`zen-git relay`**, a relayed SSH service on zen-serve, for teammates' stock git with nothing installed
+
+All three share one core: a bare mirror per repo, synced from zen, with real `upload-pack` and `receive-pack` on it, and a `pre-receive` hook that makes each push one zen transaction (the pack's files, a compare-and-set of the refs and an event). On the way, the relayed-services SSH engine became post-quantum for current OpenSSH, and two hedges went in after a 2026 result against structured lattices: FrodoKEM-976 beside X-Wing for keys at rest, and SLH-DSA on the trust roots.
+
+What was built:
+* **Post-quantum SSH** (10.1): `sntrup761x25519-sha512` (both names) and `ssh-mldsa44-ed25519` host and user keys in the engine, the wasm binding and `@zen/svc`, read from OpenSSH 10.6p1's sources and tested against OpenSSH 9.6 on every build and 10.6p1 by hand (the `openssh-pq` job). suites.md's "Post-quantum status".
+* **The spec** (10.2, then each step's `spec:` commits): spec/git.md (§1–§13), from a spike with real git that chose the model.
+* **`@zen/git`** (10.3–10.6), a new package with two bins, `git-remote-zen` (and `git-remote-zen+http`) and `zen-git`:
+  * the helper (`connect`, protocol v2), the vault sign-in, the `git` database (`repos`, `refs`, `packs`, `ssh_keys`, `host_keys`), the mirror and its pid lock, the hook
+  * `zen-git setup`, `login`, `head`, `token`, `key add|import|list|remove`
+  * `zen-git worker` (geometric roll-ups on `("git", "repack")`, gc a day later), `repack`, and `publish` (a dumb-HTTP public copy)
+  * `zen-git serve` (10.5): SSH through our engine and smart HTTP through `git http-backend`, `authorized_keys` and tokens, the `Host` check, one session per fs
+  * `zen-git relay` (10.6): logins by keys their members signed, checked against the signed ACL at each login; rights checked before git runs; byte counts in the connection's state, so a step that runs twice is invisible to git; a command cut by a takeover fails cleanly
+* **`@zen/svc`** (10.5, 10.6): `listen()` (a layer on a local socket), the SSH `env` request, `SshStep.wakeOn`, `onClose` and `onRelease`.
+* **FrodoKEM-976** (10.7) beside X-Wing for device keys, device keyslots and service inboxes, its keys and ciphertexts stored beside the ACL and the header (`devices/kem/put|get`, the header's extras), since a value holds at most 100,000 B on FoundationDB.
+* **SLH-DSA-SHAKE-128s** (10.8) as a third half on ACL versions and signed fs headers; only user identities carry the key.
+* **The bench and the guides** (10.9): `packages/git/test/bench.test.ts`, run by `files-bench`; docs/GIT.md; STATS §5.8, §5.9, §5.10; OPS §9, §10, §11; CLIENT.md, SVC.md.
+* **Reading on within an SSH step** (10.9b, the user's choice to fix the relay's slow pushes here): a step reads all the channel data its input holds as the handler consumes it, not 32 KiB, with the sealed state's bound unchanged (svc.md §7.2). With `window = 16777216` a large push through the relay runs 2–2.5× faster.
+
+Differences from the plan above:
+* **The helper is a hidden mirror behind `connect` (model (b)), not packs as files.** The spike showed packs as files lose shallow and partial clones silently; the mirror keeps every feature tested, and it became the local server's and the relay's core.
+* **Packs keep git's names, and each repo is a tree of its own** (10.2): node names are sealed, and one tree per repo keeps pushes to different repos from serializing.
+* **One repack topic per fs** (10.4), and **a repack is several short commits:** the bench found the first repack, one long commit, losing every conflict to a stream of pushes until the live packs reached 1,600–1,984.
+* **Two hedges were added** (10.7, 10.8; the user's choice after the lattice result). The KEM was switched to HQC-128, the cheapest of nine measured, and then reverted to FrodoKEM-976 for its level and maturity (the user's choice). NIST's smaller SLH-DSA sets (SP 800-230) were measured first and set aside: their one level-1 set takes minutes to make a key or sign.
+* **The relayed git service runs its steps in a database of its own** (`git-svc`), and **its host keys are in the fs**, readable by every member with fs `read` (git.md §11 says what that allows).
+* **`keccak` 0.2.4** (10.8): the lock's 0.2.2 made SLH-DSA and FrodoKEM about twice as slow in wasm.
+* **No ref rules** (10.9): the spec had said the local server and the handlers enforce them; there are none, and it says so now.
+* **Step 10.9b was added** when the bench found the relay pushing at about 3 MB/s whatever its `window`. Its fix needed a second part found by echo's bench: a step steps again when data it read on is still unread, or a handler that looks once per step waits for input that never comes.
+* **Fixed along the way:** a lease test that outran its 300 ms lease on FoundationDB (`sequential_gate_and_fencing`), `named_lease`'s fixed sleep, `s_client_tls12_every_suite_and_group` on newer OpenSSL, and CI pinned to Ubuntu 24.04 when `ubuntu-latest` moved to 26.04 (TD-CI-UBUNTU-2604).
+
+Tests:
+* **Rust:** zen-svc's key-exchange, host-key, `env` and reading-on tests against its client, OpenSSH 9.6 and 10.6p1; zen-core's combined KEM, keyslot and trust-root tests and the regenerated vectors; zen-server's `header_extras_follow_the_slots`, `device_kems` and `acl_versions_need_the_trust_root_signature`.
+* **TypeScript:** `packages/git/test`: `git.test.ts` (14), `repack.test.ts` (10), `serve.test.ts` (9), `channel.test.ts` (5), `relay.test.ts` (11), and the opt-in bench (2); `packages/svc/test/local.test.ts` (5); `frodokem.test.ts` (4). All with real git (2.43 here, 2.56 on CI) and OpenSSH.
+* **Negative controls,** each run once and logged per step: every new check failed with its mechanism off. Three first tries passed their tests and were redone until the test could tell: 10.6's stale ACL, 10.7's extra's fingerprint and 10.8's header length.
+
+Measurements (docs/STATS.md §5.8–§5.10), a release server on 4 cores:
+* **This repository's history** (651 commits, 4.6 MB): plain git pushes and clones it in 0.4 s. `git-remote-zen` pushes it in 1.9–2.1 s and clones it in 1.2–1.3 s; the local server clones it in 0.5–0.7 s; the relay in 0.9–1.0 s. A fetch of 10 commits takes 0.1–0.45 s against plain git's 0.03 s.
+* **A synthetic 89 MB repo:** the local server's HTTP clone matches plain git (1.6–1.8 s); the helper clones in 4.0–4.5 s; pushes take 5.6–8.3 s locally, and through the relay 30–38 s at a 1 MiB `window` and about 15 s at 16 MiB after step 10.9b (23 s before).
+* **Memory:** the helper 90–180 MB, the hook up to 194 MB, the local server up to 147 MB, a relay handler up to 186 MB.
+* **Hedges:** a FrodoKEM keyslot takes 5 ms natively and 9–13 ms in wasm; an inbox encapsulation 5 ms per connection; a trust-root signature 0.6–0.9 s natively and 0.8–1.0 s in wasm; a user identity's SLH key about 0.1 s.
+
+What stays open:
+* git's scope: push options, signed pushes, LFS, sha256 repos through the servers, SSH certificates, a command that survives a takeover (TD-GIT-SCOPE), and ref rules (TD-GIT-REF-POLICY)
+* the relayed services' throughput at the default `window`, the commit per step, and TLS's 16 KiB per step (TD-SVC-THROUGHPUT)
+* the ACL's and the header's single values (TD-ACL-VALUE, TD-HEADER-VALUE)
+* what grows in the hook and the helper with a large pack (TD-MEMORY)
+* the kanban race test (a proposed `racing` patch, on PR #84) and the harness's port race (a proposed patch, on PR #88), each for its own PR
