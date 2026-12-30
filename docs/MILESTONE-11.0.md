@@ -1,0 +1,147 @@
+# Milestone 11.0 plan: an encrypted web-app platform (sharing, lifecycle, code-delivery trust)
+
+## Context
+
+Milestones 10 and 13's placeholder are merged, and 11.1 is filed. Main is at d3ceeec. The user chose to do milestone 11 before 11.1, and to name it **11.0**, so its steps are 11.0.1, 11.0.2 and so on. (Asked as "10.0.1", taken as 11.0.1.)
+
+The placeholder, `docs/MILESTONE-11.md`, lists what zen-serve still lacks to be an encrypted web-app server:
+* **code-delivery trust**
+* **sharing**
+* **lifecycle:** member removal, account recovery, Web Push, log retention and server timers
+* **metadata padding**
+* **assurance**
+
+The TDs it covers are TOKEN-SCOPES, LOG-RETENTION, BROKER-SERVER-TIMERS, CLIENT-WASM-OPT and SW-IDENTITY.
+
+**The user's answers:**
+* **Step 0 goes straight to main** with `[skip ci]`.
+* **The trust anchor is a pinned publisher key.** The bootstrap worker pins the release key on first install. A public log of bundle hashes is filed as a TD.
+* **Recovery is self-service.** The recovery key also restores the signing identity and gives a new sign-in, with no admin.
+
+**What exists to build on:**
+* per-file content keys (7f), so sharing one file needs no format change
+* `rotate` and the epoch chain (formats.md §2), with `rekey_after_rotate` `eager`
+* credential deletion when a member leaves the ACL (auth.md §4)
+* recovery-key keyslots (formats.md §7, type 2)
+* the vault (7h)
+* signed roots (milestone 6)
+* `@zen/sw` and its bootstrap page (spec/sw.md §1)
+* the label `zen/v1/sig/app-bundle`, reserved
+
+## The placeholder (docs/MILESTONE-11.md as it was)
+
+A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come at the end of the roadmap ([DESIGN-3 §6](DESIGN-3.md)); their order follows their dependencies: 8 → 9 → 10 → 11, with milestone 6 (signed roots) before 11. The parts that are central, or that the work of milestone 5 would otherwise have to redo, moved earlier: see "Moved earlier" below and [`MILESTONE-5.md`](MILESTONE-5.md) steps 7f–7h and 8.
+
+* **Feature:** what zen-serve still lacks to qualify as an encrypted-storage web-app server:
+  * **Code-delivery trust:** signed app bundles, verified by a pinned bootstrap service worker (this reopens DESIGN-3 §0), plus SRI and reproducible builds, with a trust anchor the server doesn't control.
+  * **Sharing:** share links that carry a file key in the URL fragment plus a scoped read capability (TD-AUTH-TOKEN-SCOPES); folder shares; sharing with outsiders.
+  * **Lifecycle:**
+    * member removal: revoke, `rotate`, and fresh file keys on the next write
+    * account recovery
+    * Web Push with encrypted payloads
+    * log retention (TD-LOG-RETENTION)
+    * server timers (TD-BROKER-SERVER-TIMERS)
+  * **Metadata:** padding options for sizes and page counts.
+  * **Assurance:** a threat model of web delivery, audit readiness, and the wasm size (TD-CLIENT-WASM-OPT).
+* **Moved earlier:**
+  * **7f:** per-file content keys. Sharing one file then needs no format change. The `zen/v1/sig/app-bundle` label is reserved.
+  * **7h:** the vault.
+  * **Milestone 6:** signed roots, the rollback half of integrity. Its signing keys are reused for bundle signatures.
+  * **M9:** the worker that carries the bootstrap.
+* **Plan for the rest:** the five areas above, probably split into sub-milestones when planned.
+
+**The rest is planned when the milestone starts.**
+
+## Progress and resuming
+
+**Rhythm (as milestones 8–10):** one sub-step per PR, each planned in detail before it starts. On the user's "go": a `spec:` commit, then the code with its tests and negative controls, then a `docs:` commit. Log the step in the plan file and in this file. Push, confirm CI is green on both runs, and pursue every red to its root cause. Text-only commits carry `[skip ci]`. Stop for compaction, and confirm with the user before implementation begins after one. Approval of a plan isn't a "go" unless the plan says so.
+
+**Branch:** `claude/brave-knuth-gk03mm`. Push with retries (2, 4, 8, 16 s).
+
+**Constraints:** as milestone 10's (no model names in the repo; `CARGO_INCREMENTAL=0`; never `pkill -f`; agents never push; `ZEN_APPS_BUILT=1` for vitest; no data backward compatibility; RAM is a first-class cost).
+
+**Log:**
+* **Step 0** (plan): the user's answers: the plan straight to main with `[skip ci]`; a pinned publisher key, with a public log filed as TD-WEB-BUNDLE-LOG; self-service recovery with the key. Approved. `docs/MILESTONE-11.md` renamed to this file; 11.1's order corrected (after 11.0); DESIGN-3 §6, MILESTONE-13 and the README updated; TD-WEB-BUNDLE-LOG filed. Committed and pushed to the branch and to main, with no PR and no CI. Next, on the user's "go": plan step 11.0.1 in detail.
+
+## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
+
+**11.0.1, member removal as one flow** (lifecycle):
+* `removeMember` in `@zen/client` and the Rust client:
+  * an ACL version without the member, which already deletes their credentials and sessions
+  * their keyslots and device slots dropped from each fs header they held
+  * `rotate` on each of those fs
+  * `rekey_after_rotate` honoured, with `eager` recommended in the docs
+  * their worker viewers (sw.md §8) removed with them
+* **Tests:**
+  * the removed member's every credential and session gets 401
+  * a write after removal is unreadable with their old keys, under both fs keys and file keys
+  * a negative control: without `rotate`, they can still read it
+* **Docs:** what a removed member keeps (NK, old content, the counts G2 describes)
+
+**11.0.2, token scopes** (TD-AUTH-TOKEN-SCOPES):
+* **Decided in the spec step, proposed:** an optional `scope` in the token record that only narrows the member's rights:
+  * fs ids, each with `read` or `write`
+  * topic prefixes
+  * a rights mask
+
+  It is enforced in `Caller::require_*`. The ACL stays the only source of rights, since a scope can't widen them.
+* **Tests:** every route refuses outside the scope; the member's own removal still ends the token.
+
+**11.0.3, share links and folder shares** (sharing; builds on 11.0.2):
+* **A file share:** `https://<app>/#s=<capability>&k=<file key>`
+  * The key lives in the fragment, which never reaches the server.
+  * The capability is a scoped, expiring read token for one file's node and its chunks. Server-side scopes are per fs, so a scope narrower than an fs (a node, or a subtree) is this step's spike.
+* **A folder share:** a sealed share manifest that lists the folder's nodes and their file keys, under a share key carried in the link. It is taken at the time of sharing. A live folder share is a separate fs.
+* **Sharing with outsiders:** the link works with no account; revoking the link revokes the token.
+* **Tests:** Playwright opening a link in a fresh browser; an expired link and a revoked link refused; a link to one file can't read its sibling.
+
+**11.0.4, account recovery** (self-service, the user's choice):
+* The recovery-key slot also seals the member's identity seed (the hybrid signing identity).
+* A recovery sign-in method: proving the recovery key's derived key to the server, as a credential of its own (auth.md §4.2), gives a session that can register new credentials and devices.
+* The recovery key is shown once in a human-readable encoding (formats.md §7 left this to a later milestone: words or grouped base32).
+* Pairs with TD-SW-IDENTITY's option 2 or 1, decided in the spec step.
+* **Tests:** lose every device, then recover with the key alone: sign in, open the fs, sign as the member. A wrong key is refused, at the server's rate limit.
+
+**11.0.5, log retention and server timers** (TD-LOG-RETENTION, TD-BROKER-SERVER-TIMERS):
+* **Retention:** per-topic retention by age or size. It trims only below the slowest group's cursor unless forced. A `retained_from` offset gives readers below it a clear error. The sweeper trims `log`, `lk`, `gl` and `lp` together with the quota counters. An admin can trim on demand.
+* **Timers:** `deliver_at` on appends, visible once due by the commit-version clock (DESIGN-3 §3.1). zen-db's scheduler becomes a thin wrapper over it.
+* **Tests:** lagging consumers; across nodes and a failover on FoundationDB.
+
+**11.0.6, Web Push with encrypted payloads:**
+* A subscription (RFC 8030 endpoint and RFC 8291 keys) stored per member and device, watching topics.
+* The server's VAPID key (RFC 8292) is created once per cluster.
+* On an append, the server sends a push whose payload is a sealed notice (the topic and offset, or the app's own sealed bytes), encrypted again with RFC 8291 `aes128gcm`. The push service sees only ciphertext.
+* **Tests:** a local mock push service in CI, and Playwright receiving a push in Chromium if the runner allows. Delivery stays at-most-once, as the docs say.
+
+**11.0.7, signed app bundles and the pinned bootstrap worker** (code-delivery trust; this reopens DESIGN-3 §0):
+* **A bundle manifest:** each file's path and hash, the version and the previous version's hash. It is signed with `zen/v1/sig/app-bundle` by a release key, hybrid like the trust roots.
+* **The bootstrap worker:**
+  * on first install, it pins the release key (trust on first use)
+  * after that, it serves only files whose hashes are in a bundle signed by that key, with versions only moving forward
+  * a key change needs a bundle signed by both the old key and the new one
+* **Also:** SRI on the bootstrap page, and reproducible builds (CI builds twice and compares the hashes).
+* **Tests (Playwright):** a server that swaps one file is refused; a rollback is refused; a key rotation is accepted; an unsigned bundle is refused.
+* **The threat model of web delivery,** in a new doc:
+  * what first use trusts
+  * what a compromised server can still do
+  * that a public log is TD-WEB-BUNDLE-LOG
+
+**11.0.8, metadata padding:**
+* Optional fs policies:
+  * chunk and manifest lengths padded to buckets (Padmé or powers of two)
+  * page counts padded
+  * padding nodes
+* Each policy's cost in bytes is measured.
+* **Tests:** the server's view of sizes matches the bucket; the content round-trips.
+
+**11.0.9, the wasm size, assurance, the outcome** (TD-CLIENT-WASM-OPT):
+* `wasm-opt -Oz` (or `opt-level = "z"`) for `@zen/client`'s and `@zen/svc-wasm`'s modules, with sizes and the Argon2id, ML-DSA and TLS/SSH timings measured before and after
+* an audit-readiness checklist
+* the docs: STATS, CLIENT.md, OPS pitfalls, TECH_DEBT (with TD-SW-IDENTITY closed or narrowed by 11.0.4), README, DESIGN-3 §6, and the Outcome
+
+**Defaults chosen (overridable):**
+* Token scopes narrow the member's rights; nothing goes into the ACL.
+* A folder share is a snapshot; a live one is a separate fs.
+* Web Push is at most once.
+* Milestone 11.1 comes after 11.0.
+

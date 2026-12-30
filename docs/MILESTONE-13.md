@@ -38,7 +38,7 @@ A placeholder added after milestone 10, at the user's word: milestone 13 is spec
   * `TD-SW-SCRIPTS` and `TD-SW-SESSION-HANDOVER`
 * **Covered by other milestones, not here:**
   * **11.1:** `TD-ACL-VALUE`, `TD-HEADER-VALUE` and `TD-FS-VERSIONS-INTEGRITY`, the format changes
-  * **11:** `TD-AUTH-TOKEN-SCOPES`, `TD-LOG-RETENTION`, `TD-BROKER-SERVER-TIMERS`, `TD-CLIENT-WASM-OPT` (all named in its placeholder) and `TD-SW-IDENTITY` (the viewer for password and passkey sign-ins)
+  * **[11.0](MILESTONE-11.0.md):** `TD-AUTH-TOKEN-SCOPES`, `TD-LOG-RETENTION`, `TD-BROKER-SERVER-TIMERS`, `TD-CLIENT-WASM-OPT` (all named in its placeholder) and `TD-SW-IDENTITY` (the viewer for password and passkey sign-ins)
   * **12:** `TD-SVC-UDP`, if zen-net's data plane needs UDP through the relay
   * `TD-SVC-STATE-ROLLBACK` is already closed, apart from the checkpoint window.
 * **The rest is planned when the milestone starts.**

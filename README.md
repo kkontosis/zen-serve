@@ -55,6 +55,7 @@ Building blocks:
 * Milestone 8 (large files, the rest: content-defined chunking, upload sessions, multi-GiB writes and edits, [`docs/MILESTONE-8.md`](docs/MILESTONE-8.md), outcome at its end, measured in [`docs/STATS.md`](docs/STATS.md) §7): done.
 * Milestone 9 (`@zen/sw`: serving zen-fs over HTTP through a service worker, [`docs/MILESTONE-9.md`](docs/MILESTONE-9.md), outcome at its end; deploying it: [`docs/SW.md`](docs/SW.md); measured in [`docs/STATS.md`](docs/STATS.md) §7.6): done.
 * Milestone 10 (git over zen-serve: `git-remote-zen`, a local git server, a relayed git service, post-quantum SSH, and the FrodoKEM and SLH-DSA hedges, [`docs/MILESTONE-10.md`](docs/MILESTONE-10.md), outcome at its end; using it: [`docs/GIT.md`](docs/GIT.md); measured in [`docs/STATS.md`](docs/STATS.md) §5.8): done.
+* Milestone 11.0 (an encrypted web-app platform: sharing, lifecycle, code-delivery trust, [`docs/MILESTONE-11.0.md`](docs/MILESTONE-11.0.md)): in progress. Milestone 11.1 (the format-changing fixes, [`docs/MILESTONE-11.1.md`](docs/MILESTONE-11.1.md)) follows it.
 
 ## Building
 

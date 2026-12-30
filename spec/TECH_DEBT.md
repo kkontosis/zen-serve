@@ -592,3 +592,10 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 * **Context:** An fs header (formats.md §12) is one value, `pack("hdr", fs)`, of at most 100,000 bytes on FoundationDB. A device slot is 1,316 bytes in it (its FrodoKEM ciphertext is stored beside it, formats.md §12.2), so a header holds about 70 device slots (about 64 once signed, since a signed header carries an 11,231-byte trust-root signature, formats.md §12.1), fewer with a long epoch chain (each rotation adds a record of about 80 bytes). The format allows 256 slots.
 * **Why deferred:** An fs with tens of devices fits. Each epoch's chain record and each slot are small, and an admin can remove stale slots.
 * **What it would take:** The header stored in parts, as for TD-ACL-VALUE, or slots moved beside the header as extras are, with the header naming them by hash.
+
+## TD-WEB-BUNDLE-LOG
+
+* **Status:** open; filed at the user's word when milestone 11.0 was planned ([docs/MILESTONE-11.0.md](../docs/MILESTONE-11.0.md)).
+* **Context:** milestone 11.0 (step 11.0.7) checks app bundles against a release key that the bootstrap service worker pins on first install. A stolen release key can then sign a malicious bundle that every pinned worker accepts, and nobody outside sees that it was published.
+* **Why deferred:** the pinned key alone already takes the server out of code delivery, works offline, and needs no outside service. A log needs an operator (or witnesses), a client that checks inclusion, and a policy for when the log is unreachable.
+* **What it would take:** a public append-only log of bundle hashes (a Merkle tree with signed tree heads, as Certificate Transparency or Sigstore's Rekor), witnesses co-signing its heads, the worker refusing a bundle without an inclusion proof under a head it can check for consistency with the last one it saw, a monitor that alerts the publisher on any bundle it didn't release, and a decision on failing open or closed when the log can't be reached.

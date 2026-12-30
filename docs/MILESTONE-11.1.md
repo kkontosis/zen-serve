@@ -1,6 +1,6 @@
 # Milestone 11.1: the format-changing fixes (placeholder)
 
-A placeholder added after milestone 10, at the user's word. It gathers the three open entries whose fixes change a stored format. Each is cheapest before anything is deployed, since no data needs migrating (suite 1 changes in place). Milestone 11's sharing and member removal lean on the ACL and the header, so 11.1 runs before the rest of milestone 11.
+A placeholder added after milestone 10, at the user's word. It gathers the three open entries whose fixes change a stored format. Each is cheapest before anything is deployed, since no data needs migrating (suite 1 changes in place). It runs after [milestone 11.0](MILESTONE-11.0.md), at the user's word, and changes the ACL and header flows that 11.0 builds (sharing, member removal).
 
 * **11.1.1, versions under the tree's integrity** (TD-FS-VERSIONS-INTEGRITY):
   * A leaf version 2 (fs.md §9.1) adds a version digest: a hash over the node's version records in dot order, each dot and the hash of its sealed manifest.
@@ -23,6 +23,6 @@ A placeholder added after milestone 10, at the user's word. It gathers the three
 * **Each step's spike, tests and negative controls are planned when it starts.** The order above is a proposal.
 
 **Defaults chosen (overridable):**
-* **11.1 comes before the rest of milestone 11.**
+* **11.1 comes after 11.0** (the user's choice).
 * **Certificates leave the ACL**, and slots leave the header, rather than storing either in parts. Each step's spike confirms it.
 * **Filing goes straight to main, with `[skip ci]`:** the user's word, for text-only commits.
