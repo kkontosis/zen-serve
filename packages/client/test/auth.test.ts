@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { equal } from '../src/bytes.js';
 import { fullGrants, isCode, member, ZenError } from '../src/index.js';
 import { SoftAuthenticator, testUser } from '../src/testing/index.js';
 import { type World, world } from './helpers.js';
@@ -64,6 +65,22 @@ describe('sign-in methods', () => {
     expect((await s.fsList()).length).toBe(2);
     await w.session.removeCredential(t.id);
     await expect(s.fsList()).rejects.toMatchObject({ status: 401 });
+
+    // A scope narrows the member's rights (auth.md §9.1): read fs 1 only.
+    const scope = { grants: [{ fs: 1, rights: ['read'] }], admin: false };
+    const st = await w.session.createApiToken({ user: w.admin.fp, label: 'scoped', scope });
+    const ss = w.client.withApiToken(st.token);
+    expect(await ss.fsList()).toEqual([{ id: 1, rights: ['read'] }]);
+    const listed = (await w.session.credentials()).find((c) => equal(c.id, st.id));
+    expect(listed?.scope).toEqual(scope);
+    await expect(
+      w.session.createApiToken({
+        user: w.admin.fp,
+        scope: { grants: [{ fs: 1, rights: ['append'] }] },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await w.session.removeCredential(st.id);
+    await expect(ss.fsList()).rejects.toMatchObject({ status: 401 });
   });
 
   it('lists credentials and logs out', async () => {

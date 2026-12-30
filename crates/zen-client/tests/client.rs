@@ -75,6 +75,7 @@ async fn sign_in_with_a_device_key_file() {
                 user: bob.user_fp().to_vec(),
                 label: None,
                 expires_unix: None,
+                scope: None,
             },
         )
         .await
@@ -223,6 +224,7 @@ async fn headers_keyslots_and_epochs() {
                 user: admin.user_fp().to_vec(),
                 label: None,
                 expires_unix: None,
+                scope: None,
             },
         )
         .await

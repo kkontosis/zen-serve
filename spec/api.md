@@ -163,13 +163,17 @@ Method 4, API tokens (auth.md §9). Admins only, signed in interactively (403 ot
 ```
 { user: bytes(32),          // the member the token acts as
   label?: text,             // at most 128 bytes
-  expires_unix?: u64 }      // absent: never
+  expires_unix?: u64,       // absent: never
+  scope?: { grants: [{ fs: u32, topic?: bytes, rights: [text] }],
+            admin?: bool } }   // absent: the member's full rights (auth.md §9.1)
 → { token: text,            // "zen_at_" ‖ base64url(32-byte secret): shown only here
     id: bytes(32),          // the credential id
     expires_unix?: u64 }
 ```
 
 * 400: `user` is not a member of the head ACL, `expires_unix` is not in the future, or the label is too long. 429 `quota`: the member holds 100 credentials.
+* 400 for a bad `scope`: more than 64 grants, an fs the server doesn't serve, a right unknown for its kind (`read`, `write` without `topic`; `read`, `append`, `consume` with it), a grant with no rights, or a `topic` prefix that is not a multiple of 16 bytes or is longer than 256 bytes (an empty prefix covers every topic of the fs).
+* **Scope.** A scoped token has the intersection of its member's rights in the head ACL and its scope, re-evaluated on every request (auth.md §9.1). Routes outside the scope return 403.
 * **Use.** The token is sent as is, `Authorization: Bearer zen_at_…`, on every request, with no session. On the stream (§9), the `auth` frame's `token` is the UTF-8 bytes of the same text.
 * A request with a token that is unknown, revoked, expired, or whose member left the ACL returns 401, as does any token while the method is off.
 * Tokens are listed and revoked through §3.9. `/v1/auth/logout` with a token returns 400.
@@ -182,7 +186,9 @@ The credential store (auth.md §4). Need a session, not an API token (403).
 list:   { user?: bytes(32) }   // absent: the caller's own; another member's needs admin (403)
 → { credentials: [{ id: bytes(32), method: text, created_unix: u64,
                     expires_unix?: u64, label?: text,
-                    last_used_unix?: u64 }] }     // passkeys, certificates, OPAQUE: the last sign-in
+                    last_used_unix?: u64,         // passkeys, certificates, OPAQUE: the last sign-in
+                    scope?: { grants: [{ fs: u32, topic?: bytes, rights: [text] }],
+                              admin?: bool } }] }  // API tokens issued with a scope (§3.8)
 remove: { id: bytes(32) } → {}
 ```
 

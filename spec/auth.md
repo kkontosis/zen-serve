@@ -438,16 +438,38 @@ Bearer secrets for services and bots, **off by default** (`[auth] api_tokens = f
 * **Issuing.** An admin, signed in interactively, calls `POST /v1/auth/tokens/create` (api.md §3.8) for a **member**, with an optional label and expiry. The server picks a 32-byte random secret and returns it **once**, as the token text `zen_at_` ‖ base64url(secret) (50 characters). It stores only the id, `BLAKE3.derive_key("zen-serve 2026 api token", secret)`, in the credential store (§4), with the label, the expiry and the issuing admin.
 * **Use: directly, without a session.** A service sends `Authorization: Bearer zen_at_…` on every request, and the UTF-8 bytes of the same text as the stream's `auth` token (api.md §9). The prefix and the length tell it apart from a session token. Exchanging tokens for sessions would add a renewal loop to every service for no security gain: a session token is a bearer secret too.
 * **Checked on every request**, like a session (§3): the method is on, the credential exists, it hasn't expired, and its user is a member of the head ACL. A node caches the lookup for up to 10 s.
-* **Rights.** A token acts as its member, with the member's grants, admin included. It can't manage sign-in: `/v1/auth/credentials/*`, `/v1/auth/password/set`, `/v1/auth/tokens/create` and `/v1/admin/origins/*` refuse it with 403. `/v1/auth/logout` refuses it with 400.
+* **Rights.** An unscoped token acts as its member, with the member's grants, admin included. A scoped token has less (§9.1). No token can manage sign-in: `/v1/auth/credentials/*`, `/v1/auth/password/set`, `/v1/auth/tokens/create` and `/v1/admin/origins/*` refuse it with 403. `/v1/auth/logout` refuses it with 400.
 * **The device.** The token id is the caller's device (§3): fencing tokens, idempotency, the op chain and the ephemeral rate limit are per token.
 * **Listing and revoking.** `/v1/auth/credentials/list` shows tokens as metadata (id, label, created, expires); the secret can't be shown again. `/v1/auth/credentials/remove` revokes one: at once on the node that revokes, within 10 s on the others. Revoking takes an admin, or the member signed in interactively.
 * **Expiry.** An expired token is refused at once, and the sweeper deletes it.
 
 **Threats.**
 * A token is a bearer secret with the member's full rights and no origin binding: whoever reads it, from a config file, a log or a CI variable, is the member until it is revoked or expires.
-* Give each service its **own member**, with only the grants it needs (`TD-AUTH-TOKEN-SCOPES`), and an expiry.
+* Give each token a **scope** (§9.1) and an expiry. A service that needs rights no member of its own should share can still have its own member, with only the grants it needs.
 * The server stores only a hash, so a dump or backup holds no usable tokens.
 * A token never unlocks data keys (§12). A service that needs to read data also needs the fs keys, from a keyslot.
+
+### 9.1 Scopes
+
+A token can be issued with a **scope** that narrows its member's rights (api.md §3.8). The signed ACL stays the only source of rights: a scope never grants anything the member lacks.
+
+```
+scope: { grants: [{ fs, topic?, rights }],   // the ACL's grant shape (formats.md §9), without a subject
+         admin: bool }                       // default false
+```
+
+* **Fixed at issue.** The scope is stored in the token's credential record, on the server only, and never changes. To change it, revoke the token and issue another.
+* **The effective rights** are computed on every request, against the head ACL:
+  * **fs rights** (`read`, `write`) on fs *f*: the member's fs rights on *f*, AND the union of the scope's grants on *f* without a `topic`.
+  * **topic rights** (`read`, `append`, `consume`) on topic *t* of fs *f*: the member's topic rights on *t*, AND the union of the scope's grants on *f* whose `topic` is a prefix of *t*.
+  * **admin**: the member is an admin, AND the scope says `admin: true`. A scoped token without it is refused wherever an admin is (`/v1/fs/header/put`, `/v1/admin/status`), and reads headers only with an fs `read` right.
+  * **"any right" on an fs** (checkpoints, api.md §15.1, and the stream's integrity frames): a non-zero effective fs right, or a scope topic grant on that fs where the member has a topic grant.
+* **Listing filesystems.** `/v1/fs/list` lists the effective rights: an fs appears only with a non-zero effective right, `topics` only when both the member and the scope have topic grants on it, and `admin` only with `admin: true`.
+* **Identity routes.** A scoped token can't register devices or publish their FrodoKEM keys (`/v1/devices/register`, `/v1/devices/kem/put`: 403). Public reads open to every member stay open: `/v1/acl/get`, `/v1/devices/get`, `/v1/devices/kem/get`, `/v1/grv`.
+* **Removal.** As for every token, the member's removal from the ACL ends it (401), whatever its scope.
+* **Cost.** A node caches a scope with the token's lookup (§9, 10 s), as bitmasks: a few hundred bytes per token in use, and nothing for sessions.
+
+**Threats.** A scope limits what a leaked token reaches on the server. It doesn't limit what the holder can decrypt: a token never carries data keys (§12), so a scoped service still needs a keyslot, and a keyslot opens a whole fs.
 
 ## 10. Method 5: TLS client certificates
 

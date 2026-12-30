@@ -934,6 +934,10 @@ pub struct Credential {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub last_used_unix: Option<u64>,
+    /// An API token's scope, if it was issued with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub scope: Option<TokenScope>,
 }
 
 /// `POST /v1/auth/credentials/list` response.
@@ -971,6 +975,48 @@ pub struct ApiTokenCreate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub expires_unix: Option<u64>,
+    /// What the token may do, within its member's rights; absent: all of
+    /// them (spec/auth.md §9.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub scope: Option<TokenScope>,
+}
+
+/// An API token's scope (spec/auth.md §9.1): it narrows the member's
+/// rights in the ACL, never widens them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct TokenScope {
+    /// The grants the token may use: the ACL's grant shape, without a
+    /// subject.
+    pub grants: Vec<ScopeGrant>,
+    /// Whether the token keeps its member's admin right.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub admin: bool,
+}
+
+/// One grant of a [`TokenScope`]: fs rights (`read`, `write`) without a
+/// topic, topic rights (`read`, `append`, `consume`) under a topic prefix.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct ScopeGrant {
+    /// fs_id.
+    pub fs: u32,
+    /// Topic-id prefix; absent: fs rights.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub topic: Option<Vec<u8>>,
+    /// Rights.
+    pub rights: Vec<String>,
 }
 
 /// `POST /v1/auth/tokens/create` response. The token is shown only here.
