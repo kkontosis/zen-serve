@@ -60,7 +60,9 @@ function tamper(path: string, edit: (body: Uint8Array) => Uint8Array): typeof fe
     const r = await fetch(input, init);
     if (!String(input).endsWith(path) || !r.ok) return r;
     const body = edit(new Uint8Array(await r.arrayBuffer()));
-    return new Response(body as BodyInit, { status: r.status, headers: r.headers });
+    const headers = new Headers(r.headers);
+    headers.delete('content-length');
+    return new Response(body as BodyInit, { status: r.status, headers });
   };
 }
 
@@ -256,15 +258,20 @@ describe('share links', () => {
       );
       expect(e, what).toBeDefined();
     }
-    // A page that doesn't match the part's manifest.
+    // A well-formed page that isn't the one the part's manifest names:
+    // its first two chunks swapped, which every other check would accept.
     const s = await openShare(w.server.url, link.fragment, {
       fetch: tamper('/v1/fs/pages/get', (b) => {
         const p = zw.decodePages(b);
-        p.pages[0]!.data = random(p.pages[0]!.data!.length);
+        const d = zw.decodeAnyPage(p.pages[0]!.data!);
+        const e = d.ids.map((id, k) => ({ id, len: d.lens?.[k] ?? 0 }));
+        [e[0], e[1]] = [e[1]!, e[0]!];
+        p.pages[0]!.data = d.lens ? zw.encodePage2(e) : zw.encodePage(e.map((x) => x.id));
         return zw.encodePages(p);
       }),
     });
-    expect((await refused(s.read('big.bin'))).code).toBe('format');
+    const why = await refused(s.read('big.bin'));
+    expect(why.code, why.message).toBe('format');
   });
 
   it('a wrong secret, a bad link, expiry and files under the fs keys', async () => {
