@@ -3,14 +3,12 @@
 A placeholder added after milestone 10, at the user's word: milestone 13 is spec/TECH_DEBT.md's open entries (54 on main at 4e0b42f) and [DESIGN-3 §6](DESIGN-3.md) item 7's "later" items, prioritized. It comes after milestones 11 and 12 unless the user moves it.
 
 * **Feature:** milestone 13 resolves spec/TECH_DEBT.md's open entries and DESIGN-3 §6 item 7's "later" items, in the order below. Each entry is resolved, or closed with a reason, by a sub-step of its own, and is then marked in TECH_DEBT.md. The order is a proposal: the user reorders it when the milestone starts, and anything can be pulled into an earlier milestone.
-* **Priority 1, limits and gaps a real deployment hits:**
-  1. **`TD-ACL-VALUE` and `TD-HEADER-VALUE`:** on FoundationDB the ACL and the fs header are each one value of at most 100,000 B, which fits about 12 devices with certificates in the ACL, and about 64 signed slots in a header. Past that, commits fail. Milestone 11's sharing and member removal lean on both, so they may move into 11.
-  2. **`TD-FS-VERSIONS-INTEGRITY`:** the tree state doesn't commit to a node's version records. The fix is a format change, which is cheapest before any deployment.
-  3. **`TD-FS-GC-BACKLOG`** (released content kept and counted for the grace; disk images can fill a disk) and **`TD-STORE-COMPACTION`** (the redb file never shrinks).
-  4. **`TD-FS-HEADER-SELF-SLOT`** (members can't add their own passkey or password slot) and **`TD-AUTH-INVITES`** (no invites, no self-service onboarding).
-  5. **`TD-AUTH-LIMITER-CLUSTER`:** the failed-sign-in limiter is per node.
-  6. **`TD-TLS-ACME` and `TD-SVC-ACME`:** reloading certificates without a restart first, then ACME.
-  7. **CI health:**
+* **Priority 1, limits and gaps a real deployment hits** (the format-changing fixes, `TD-ACL-VALUE`, `TD-HEADER-VALUE` and `TD-FS-VERSIONS-INTEGRITY`, moved to [milestone 11.1](MILESTONE-11.1.md)):
+  1. **`TD-FS-GC-BACKLOG`** (released content kept and counted for the grace; disk images can fill a disk) and **`TD-STORE-COMPACTION`** (the redb file never shrinks).
+  2. **`TD-FS-HEADER-SELF-SLOT`** (members can't add their own passkey or password slot) and **`TD-AUTH-INVITES`** (no invites, no self-service onboarding).
+  3. **`TD-AUTH-LIMITER-CLUSTER`:** the failed-sign-in limiter is per node.
+  4. **`TD-TLS-ACME` and `TD-SVC-ACME`:** reloading certificates without a restart first, then ACME.
+  5. **CI health:**
      * `TD-TEST-OPEN-FAILURES`, the one-off CI failures
      * `TD-CI-UBUNTU-2604`, the move to Ubuntu 26.04
      * the kanban race's proposed `racing` patch (PR #84) and the harness's port-race patch (PR #88)
@@ -39,6 +37,7 @@ A placeholder added after milestone 10, at the user's word: milestone 13 is spec
   * `TD-BLK-SNAPSHOTS` and `TD-BLK-SNAPSHOT-FILES`
   * `TD-SW-SCRIPTS` and `TD-SW-SESSION-HANDOVER`
 * **Covered by other milestones, not here:**
+  * **11.1:** `TD-ACL-VALUE`, `TD-HEADER-VALUE` and `TD-FS-VERSIONS-INTEGRITY`, the format changes
   * **11:** `TD-AUTH-TOKEN-SCOPES`, `TD-LOG-RETENTION`, `TD-BROKER-SERVER-TIMERS`, `TD-CLIENT-WASM-OPT` (all named in its placeholder) and `TD-SW-IDENTITY` (the viewer for password and passkey sign-ins)
   * **12:** `TD-SVC-UDP`, if zen-net's data plane needs UDP through the relay
   * `TD-SVC-STATE-ROLLBACK` is already closed, apart from the checkpoint window.

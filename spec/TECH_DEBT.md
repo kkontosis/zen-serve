@@ -471,7 +471,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-FS-VERSIONS-INTEGRITY
 
-* **Status:** open
+* **Status:** open; planned for milestone 11.1 ([docs/MILESTONE-11.1.md](../docs/MILESTONE-11.1.md))
 * **Context:** The tree state (fs.md §9.1) commits each node's leaf to its sealed meta, parent, version **count** and change offset, but not to its version records (dots and sealed manifests). A replica fetches those separately by `(node, changed)` (`@zen/fs` `replica.ts` `versionsOf`, `@zen/client` `tree.ts` `versions`) and checks them against nothing. So a server could serve an older, still valid set of version records under a node's current change offset, and the replica would show older content. It can't forge content: every manifest and chunk is sealed.
 * **Why deferred:** Found while surveying for milestone 6 step 9. The fix changes the leaf, so the tree states of fs.md §9.1 and their vectors change with it: a format change, out of place in a docs step.
 * **What it would take:** a version digest in the leaf, a hash over the node's version records in dot order (each dot and the hash of its sealed manifest), as a leaf version 2 with new vectors (fs.md §9.1, `spec/test-vectors/fs.json`); the server's `NodeState` carrying what the client needs to compute it, or the replica computing it from the records it fetched; the replica checking fetched versions against the node's leaf, with a `tree` rollback alarm on a mismatch; and an adversary test that freezes a version record.
@@ -581,14 +581,14 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-ACL-VALUE
 
-* **Status:** open
+* **Status:** open; planned for milestone 11.1 ([docs/MILESTONE-11.1.md](../docs/MILESTONE-11.1.md))
 * **Context:** A signed ACL version (formats.md §9) is stored as one value, `pack("acl", v)`, and FoundationDB refuses a value over 100,000 bytes (`fdb 2103: Value length exceeds limit`, checked against FDB 7.3.79 in milestone 10's step 10.7). A device certificate is 6,651 bytes, a member's public identity 2,018, and the version's trust-root signature 11,231 (formats.md §7.3), so an ACL holds about 12 devices with their certificates in `members` before a put fails as a storage error, while the request limit is 1 MiB. The embedded store has no such limit. Devices registered by their users (api.md §15.2) are stored apart and don't count, and FrodoKEM's keys (formats.md §7.2) were kept out of the certificate for this reason.
 * **Why deferred:** Small teams list a few devices each in the ACL and register the rest. Fixing it changes how every version of the chain is stored.
 * **What it would take:** The ACL stored in parts (as zen-db's large rows, zendb.md §4.2: a digest in the version's key and the parts beside it), or certificates moved out of `members` into the registry, with the ACL naming each device by fingerprint only; and a server-side check that refuses an ACL past the store's limit with 413 rather than a storage error.
 
 ## TD-HEADER-VALUE
 
-* **Status:** open
+* **Status:** open; planned for milestone 11.1 ([docs/MILESTONE-11.1.md](../docs/MILESTONE-11.1.md))
 * **Context:** An fs header (formats.md §12) is one value, `pack("hdr", fs)`, of at most 100,000 bytes on FoundationDB. A device slot is 1,316 bytes in it (its FrodoKEM ciphertext is stored beside it, formats.md §12.2), so a header holds about 70 device slots (about 64 once signed, since a signed header carries an 11,231-byte trust-root signature, formats.md §12.1), fewer with a long epoch chain (each rotation adds a record of about 80 bytes). The format allows 256 slots.
 * **Why deferred:** An fs with tens of devices fits. Each epoch's chain record and each slot are small, and an admin can remove stale slots.
 * **What it would take:** The header stored in parts, as for TD-ACL-VALUE, or slots moved beside the header as extras are, with the header naming them by hash.
