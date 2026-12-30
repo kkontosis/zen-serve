@@ -130,6 +130,7 @@ Leases are never deleted: the stored token is what keeps fencing tokens increasi
 | `pack("ur", fs, session, kind, id)` | empty: a reference the session holds; `kind` is the integer 1 (chunk) or 2 (page), and adds one to that `cr` or `pr` |
 | `pack("ux", fs, expires_version, session)` | empty: the expiry index, moved on renew, and to `expires_version` 0 on close; the sweeper releases the sessions whose entry is at or before its read version (closed and expired ones) in bounded rounds, and clears `us`, `ux` and `uu` in the round that finds no `ur` left |
 | `pack("uu", fs, user_fp, session)` | `u64 expires_version`: the user's sessions, for the cap of 64 open per user and fs; cleared on close and on release |
+| `pack("sp", fs, session, i)` | a share link's part `i` (formats.md §15), as sent; `session` is the share's own upload-session record (api.md §17.1), cleared with it in its last release round |
 
 **Node record:**
 
@@ -148,6 +149,7 @@ changed(12) ‖ u8 flags ‖ parent(16) ‖ u64 move_hlc ‖ move_dev(32)
 * `resync_before` in the tree header is the newest tombstone the sweeper has dropped. A `changes` cursor before it gets 409 `resync`.
 * A paged version's `u32 0xFFFFFFFF` can't be an inline chunk count, since an inline list must fit one value, so versions stored before pages existed read unchanged.
 * Upload-session keys (`us`, `ur`, `ux`, `uu`) are data: `export` copies them, so a restored cluster keeps open sessions and their references.
+* **A share link's session** (auth.md §15) has `us`, `ur` (its pins) and `ux`, but no `uu` entry, so it is outside the sharer's cap; its id is random and kept only in the share's credential record, so no upload route can name it. Its parts are under `sp`, so they and the pins end together. Revoking the link closes the session as `/v1/fs/upload/close` does.
 * The sweeper visits only the trees in `ts`. A move is the only operation that adds a move-log entry or a `TRASH` child, and tombstones only come from purging a tree that is listed, so a tree outside the index has nothing to sweep (chunk and page GC is per fs, through `cz` and `pz`).
 * The idempotency record (§3.4) is `versionstamp ‖ u16 appended_count ‖ device_fp(32) ‖ u16 write_count ‖ u16 add_count`. Records written before milestone 3.5 have no `write_count`, and records written before milestone 5 no `add_count` (§3.8); a missing count reads as 0.
 
@@ -169,6 +171,7 @@ changed(12) ‖ u8 flags ‖ parent(16) ‖ u64 move_hlc ‖ move_dev(32)
 * Passkeys (auth.md §7) add no keys: a passkey is a credential record with the method's optional fields, which older readers ignore. Registering a passkey spends its challenge in `pack("chal", challenge)` (§3.5), like a sign-in.
 * OPAQUE (auth.md §8) adds the setup key and a login-index entry per name; a credential is a record with `opaque_record` and `opaque_ksf`. The login state between the two sign-in rounds is not stored: the client carries it, sealed (auth.md §8.3). The single use of its challenge is recorded in `pack("chal", challenge)` (§3.5).
 * A name used by both password methods has two index entries, each pointing to its own credential. A name belongs to one user across methods (auth.md §4.2).
+* Share links (auth.md §15) are credential records with a `share` field; their parts and pins are under the fs (§3.6, `sp` and `ur`).
 * TLS client certificates (auth.md §10) add no keys either: a registration is a credential record whose `id` is the SHA-256 of the certificate's public key (auth.md §4.1), so `credx` finds the member from the certificate a connection presents.
 
 ### 3.8 CRDT rows (zendb.md §19)

@@ -180,7 +180,7 @@ Method 4, API tokens (auth.md §9). Admins only, signed in interactively (403 ot
 
 ### 3.9 `POST /v1/auth/credentials/list` and `/v1/auth/credentials/remove`
 
-The credential store (auth.md §4). Need a session, not an API token (403).
+The credential store (auth.md §4). Need a session, not an API token or a share link (403).
 
 ```
 list:   { user?: bytes(32) }   // absent: the caller's own; another member's needs admin (403)
@@ -188,7 +188,8 @@ list:   { user?: bytes(32) }   // absent: the caller's own; another member's nee
                     expires_unix?: u64, label?: text,
                     last_used_unix?: u64,         // passkeys, certificates, OPAQUE: the last sign-in
                     scope?: { grants: [{ fs: u32, topic?: bytes, rights: [text] }],
-                              admin?: bool } }] }  // API tokens issued with a scope (§3.8)
+                              admin?: bool },     // API tokens issued with a scope (§3.8)
+                    share?: { fs: u32, live: bool } }] }   // share links (§17)
 remove: { id: bytes(32) } → {}
 ```
 
@@ -613,7 +614,7 @@ A receiver keeps the newest hlc it accepted per `(topic, sender, stream id)`, wh
 
 ## 12. Filesystem (spec/fs.md)
 
-All requests need fs `read`. Writes go through `/v1/commit` (§6). A **node state** is:
+All requests need fs `read`, except a share link's reads of its own share (§17). Writes go through `/v1/commit` (§6). A **node state** is:
 
 ```
 NodeState = { node: bytes(16),
@@ -632,7 +633,7 @@ NodeState = { node: bytes(16),
 | `POST /v1/fs/tree/changes {fs, tree, after?: bytes(12), limit?, wait_ms?}` | `{changes: [{offset: bytes(12), node, state?: NodeState}], cursor?: bytes(12), more, ops?: u64, chain?: bytes(32)}` |
 | `POST /v1/fs/tree/chain {fs, tree}` | `{ops: u64, chain: bytes(32)}` (formats.md §11.5); `ops` counts operations and purge rounds |
 | `POST /v1/fs/file/get {fs, tree, node, read_version?}` | `{read_version, versions: [{dot, device, chunks: [bytes(16)], pages?: [bytes(16)], manifest}]}`. A paged version has `pages` and empty `chunks`. |
-| `POST /v1/fs/chunks/get {fs, ids: [bytes(16)]}` | `{chunks: [{id, data?}]}`. `data` is absent for unknown ids. |
+| `POST /v1/fs/chunks/get {fs, ids: [bytes(16)], page?: bytes(16)}` | `{chunks: [{id, data?}]}`. `data` is absent for unknown ids. `page` is for share links (§17): the page that lists `ids`; other callers' `page` is ignored. |
 | `POST /v1/fs/pages/get {fs, ids: [bytes(16)]}` | `{pages: [{id, data?}]}`, at most 64 ids. `data` is absent for unknown ids. |
 
 * **`changes`.**
@@ -943,3 +944,53 @@ A named single-holder lease with a fencing token, for writers that need to exclu
 * **Release.** With `release` and the current `token`, the holder gives it up at once (412 `not_leader` if it doesn't hold it); the response repeats the token, with `expires_version` 0.
 * `ttl_ms` defaults to 10,000 and is at most 600,000. Expiry is measured in versions, as for consume leases.
 * **Fencing.** A commit that lists `{fs, name, token}` in `fence` (§6) applies only while the caller holds that lease with that token. The lease is in the commit's read set, so a commit and a new holder's acquire can't both commit, and a writer that lost its lease can't write afterwards, even with a delayed request.
+
+## 17. Share links (auth.md §15)
+
+A server that lists the method `share_link` in `/v1/info` (auth.md §2) serves these. With the method off, they return 403 `method_disabled`, and share tokens get 401.
+
+### 17.1 `POST /v1/share/create`
+
+```
+{ fs: u32,
+  token: bytes(32),                  // T (formats.md §15); the server stores only its hash
+  parts: [bytes],                    // sealed share parts, in index order (formats.md §15)
+  pins?: { chunks?: [bytes(16)], pages?: [bytes(16)] },   // a snapshot: what the parts' manifests list
+  live?: { tree: bytes(16), nodes: [bytes(16)] },          // a live link: its files
+  ttl_secs?: u64,                    // default 604,800 (7 days), capped at 31,536,000 (365 days)
+  label?: text }                     // at most 128 bytes
+→ { id: bytes(32),                   // the credential id (auth.md §4.1)
+    expires_unix: u64 }
+```
+
+* **Who.** A member with fs `read` on `fs`, signed in with any method but a share link (a scoped API token needs `read` on `fs` in its scope). 404 for an fs the server doesn't serve.
+* **400:**
+  * no parts, more than 1,000, a part over `max_value_bytes`, or parts over `max_commit_bytes` in all
+  * a `token` that isn't 32 bytes, or whose credential already exists
+  * a `ttl_secs` of 0, or a label over 128 bytes
+  * both `pins` and `live`; more pins than `max_commit_ops`; a pinned chunk or page the fs doesn't hold
+  * `live` with no nodes or more than 64, or a node the tree doesn't hold
+* 429 `quota`: the sharer holds 100 credentials, or the pins and parts would exceed the fs quota (each pin counts one key, each part its bytes and one key).
+* **The server checks nothing in the parts:** it can't open them. A client that pins too little makes a link that fails to read; one that pins too much holds content it didn't share.
+* The share's pins and parts are held by an upload-session record of its own (keyspace.md §3.6), outside the sharer's 64 sessions, with the share's expiry. Revoking the link (§3.9), its expiry, or the sharer leaving the ACL closes it, and the sweeper releases the pins and deletes the parts (fs.md §6).
+
+### 17.2 `POST /v1/share/get`
+
+```
+{ from?: u32 }                       // the first part to return, default 0
+→ { fs: u32, live: bool, n: u32,     // n: the share's part count
+    expires_unix: u64,
+    parts: [bytes] }                 // parts from..; fewer than n − from when over max_range_bytes
+```
+
+* Share links only (403 for any other caller), and only while the sharer has fs `read` on `fs` in the head ACL (403 otherwise).
+* At least one part is returned whenever `from < n`. A `from` past `n` returns no parts.
+
+### 17.3 Reading the content
+
+A share link reads its content with the fs routes of §12, each only within its share (auth.md §15):
+
+* **Snapshot:** `fs/pages/get` for pinned pages, and `fs/chunks/get` for pinned chunks or, with `page`, for the ids a pinned page lists (403 for anything else). The client checks each page against the digest its part's manifest gives, as a member does.
+* **Live:** `fs/file/get` for the share's nodes, then `fs/pages/get` and `fs/chunks/get` (with `page` for a paged version) for what a current version of those nodes lists. The client reads the newest version (the highest dot) and refuses one whose chunks don't open under the part's file key (`key_changed`).
+* Every other route answers a share link with 403.
+

@@ -81,6 +81,10 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Changed from the plan:** no `TokenScope` re-export from `@zen/client`. Wire types come from `@zen/wasm`, as for every other request.
   * **Checks:** `npm run check`, clippy, fmt, the server auth suite (19) and the client auth test (9) pass locally.
   * **CI green on both runs of 9cccd97** (push 52832481040, pull_request 52832516218): client, devices, fdb, pure-rust and rust succeeded; the bench and openssh jobs were skipped. **Merged** as PR #96 (e73b8af).
+* **Step 11.0.3a** (share links: the server capability and the client API; 11.0.3b is the viewer page and Playwright):
+  * **The user's answers:** two PRs, 11.0.3a and 11.0.3b; both snapshot and live links, snapshot the default, live an opt-in documented as weaker; TD-SHARE-LIVE-MANIFEST filed for an authenticated live link (a format change, for 11.1). **Go** (the user, after the discussion).
+  * **`spec:`** auth.md §15, method 7 `share_link` (off by default): the link secret S in the fragment, its token T and share key K; snapshot and live links; what a link may read; expiry, pins, revocation; threats. api.md §17 (`share/create`, `share/get`, reading the content) and `page` on `fs/chunks/get`; formats.md §15 (share parts, sealed kind 12); keyspace.md (`sp`, the share's own upload session); labels.md (`zen/v1/share-token`, `zen/v1/share-key`, `zen/v1/aad/share`); TD-SHARE-LIVE-MANIFEST.
+  * **Changed from the plan:** a part's plaintext is a binary record (length-prefixed, as the other formats), not CBOR, since zen-core has no CBOR; it carries the node's meta plaintext rather than separate fields. Pins are capped at `max_commit_ops` (10,000 by default), not 50,000: they are checked in one transaction. Share routes refuse every other route, the public reads included, so an outsider sees no membership.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 

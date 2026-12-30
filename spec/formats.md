@@ -70,7 +70,8 @@ off  len  field
                          7 = CRDT value (zendb.md §19),
                          8 = local record (zendb.md §9.3),
                          9 = svc state, 10 = svc output key (§13),
-                         11 = device checkpoint (§14)
+                         11 = device checkpoint (§14),
+                         12 = share part (§15)
   3    1  reserved       = 0
   4    4  key_epoch      u32
   8   24  nonce          random per seal
@@ -94,10 +95,12 @@ Total = 48 + plaintext length.
 | 9 svc state | `zen/v1/aad/svc-state` | `u32(fs) ‖ lp(svc) ‖ conn(16) ‖ u64(in_acked) ‖ u64(out_head)`, the cursors after the step that wrote it (svc.md §4) | service key `K_svc` of `key_epoch` (§13) |
 | 10 svc output key | `zen/v1/aad/svc-key` | `u32(fs) ‖ lp(svc) ‖ conn(16) ‖ u64(off)`, the record's output offset | service key `K_svc` of `key_epoch` (§13) |
 | 11 device checkpoint | `zen/v1/aad/checkpoint` | `u32(fs) ‖ device(32) ‖ u64(seq)` (§14) | KV AEAD key of `key_epoch` |
+| 12 share part | `zen/v1/aad/share` | `u32(fs) ‖ u32(i) ‖ u32(n)`, the part's index and the share's part count (§15) | the share key `K` of the link; `key_epoch` is 0 |
 
 * A value moved to another key or fs, or an event moved to another topic or event key, fails authentication. So does a local record moved to another store, record key or fs.
 * A state (kind 9) paired with other cursors, or an output key (kind 10) moved to another record, connection or service, fails authentication.
 * A checkpoint (kind 11) moved to another device or sequence number fails authentication.
+* A share part (kind 12) moved to another index, or read as part of a share with another part count, fails authentication.
 * Local records (kind 8) never reach the server: they are the fs layer of a device's local store (zendb.md §9.3).
 * Clients read `key_epoch` from the header to pick the right epoch keys before decrypting.
 * **Native block-device blocks** are KV values (DESIGN-3 §1). There's no separate block format, and the layout in DESIGN.md §2.4 is superseded.
@@ -746,3 +749,32 @@ header = u64 version ‖ hash(32)        // the pinned signed header (§12.1 HH)
 * **Comparing** another client's export with one's own view: each device entry is checked as a `seen` link (§14.4 rule 3), and the ACL and header heads as the claims of a checkpoint (rule 5: an ACL version the server can't produce, or another hash at a version, is a rollback or a fork; another header hash at the pinned version is a fork). No alarm means both views are one history so far.
 
 Vectors: `test-vectors/integrity.json`.
+
+## 15. Share links (auth.md §15)
+
+A share link hands one file, or a snapshot of a folder, to someone with no account and no fs keys. Everything the recipient needs is in **share parts**, sealed under a key only the link carries.
+
+```
+S  = 32 random bytes                                 the link secret, in the URL fragment only
+T  = KDF("zen/v1/share-token", S, "")                the share credential's token (auth.md §15)
+K  = KDF("zen/v1/share-key",   S, "")                the share key: seals the parts
+```
+
+* The link is `<app URL>#zs=` ‖ base64url(S), unpadded. A browser never sends the fragment, so the server sees only T, as the bearer text `zen_sh_` ‖ base64url(T). T and K are separate one-way derivations of S, so T doesn't reveal K.
+* **A part** is a sealed object of kind 12 (§4) under K, with `key_epoch` 0 and AAD context `u32(fs) ‖ u32(i) ‖ u32(n)`. Part `i` of `n` opens only at its own index and only with the right count, so a server that drops, reorders, repeats or adds parts is caught. A share has 1 to 1,000 parts.
+* **The plaintext of a part:**
+
+```
+part = u8 part_version = 1 ‖ lp(path) ‖ lp(meta) ‖ u8 content ‖ body
+content 0:  body = (empty)                                          no content: a directory, an empty file, a symlink
+content 1:  body = lp(manifest)                                     a snapshot of a file
+content 2:  body = tree(16) ‖ node(16) ‖ u32 key_epoch ‖ file_key(32)   a live file
+```
+
+* `path`: the entry's path in the share, its names (§11.2) joined by `/`. A single file is its own name. A folder share's paths start with the folder's name, and every directory comes before what it holds. Paths are unique within a share.
+* `meta`: the node's meta plaintext (§11.2) when it was shared: type, name, mode, mtime and xattrs (with `zen.content_type`). The name must equal the last element of `path`.
+* **Content 1, a snapshot:** `manifest` is the plaintext of the shared version's manifest (§11.3), version 2 or 3 with `key_mode 1`. It carries the file key, the size, and the chunk list or the page list with each page's digest, so the recipient checks the content exactly as a member would (§11.3, §11.6). The share pins those chunks and pages on the server (auth.md §15).
+* **Content 2, a live file:** the node and the file key of its newest version at the time of sharing. The recipient reads the node's current versions (api.md §12) and opens the newest one's chunks with this key; a version under another key is refused (`key_changed`). It can't open the manifest, which stays under the fs keys, so it takes the chunk or page order from the server and can't check the size or the page digests (auth.md §15, threats).
+* A decoder refuses another `part_version` or `content`, a path that is empty or has an empty or invalid name, a `meta` that doesn't decode or whose name differs from the path's last element, content 1 or 2 on a node that isn't a file, a manifest of version 1 or with `key_mode 0`, and trailing bytes.
+
+Vectors: `test-vectors/share.json`.
