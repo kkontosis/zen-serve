@@ -4215,7 +4215,7 @@ mod tests {
             assert_eq!(AuthMethod::from_name(m.name()), Some(m));
         }
         assert_eq!(AuthMethod::from_id(0), None);
-        assert_eq!(AuthMethod::from_id(7), None);
+        assert_eq!(AuthMethod::from_id(8), None);
     }
 
     #[test]
