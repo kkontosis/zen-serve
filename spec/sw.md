@@ -210,7 +210,7 @@ A share link (auth.md §15) opens in the **viewer page**: one page, `share.html`
 * **The page builds its DOM** with `createElement` and `textContent` only. Names come from the share and are never parsed as HTML. It runs under the server's `csp` (Trusted Types), as the bootstrap and enrollment pages do (§1).
 
 **On the content origin.**
-* **The handoff:** the page makes sure the worker controls it: it registers `/_zen/sw.js` as the bootstrap page does (§1) and waits for `controllerchange`. Then it sends the worker `{type: "zen-share", slot, link}` with a `MessagePort`:
+* **The handoff:** the page makes sure the worker controls it: it registers `/_zen/sw.js` as the bootstrap page does (§1) and waits for `controllerchange`. A page the active worker doesn't control (after a hard reload) sends it `{type: "zen-claim"}`, and the worker claims its clients (`clients.claim()`). Then it sends the worker `{type: "zen-share", slot, link}` with a `MessagePort`:
   * `slot` is 16 random bytes in lowercase hex, new for each page load.
   * `link` is the fragment, `zs=<secret>`.
   * The worker answers on the port with `{ok: true, live, expiresUnix, entries: [{path, type, size?, contentType?}]}` or `{ok: false, code}`. `code` is the error code (`expired`, `unauthorized`, `forbidden`, `bad_link`, `network`, …).

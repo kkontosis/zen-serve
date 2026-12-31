@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Build the content origin's files (spec/sw.md §1) into packages/sw/content/:
-// the worker (sw.js, a module worker), the bootstrap and enrollment pages
-// with their scripts and stylesheet, and the wasm the bundles load next to
-// themselves. A deployment copies the directory to `[content] dir`, served
-// at /_zen/.
+// the worker (sw.js, a module worker), the bootstrap, enrollment and share
+// viewer pages with their scripts and stylesheet, and the wasm the bundles
+// load next to themselves. A deployment copies the directory to
+// `[content] dir`, served at /_zen/; the share viewer can also be copied to
+// the app origin's `unencrypted_dir/share/` (spec/sw.md §10).
 //
 //   node scripts/build-sw.mjs [--out DIR]
 //
@@ -30,7 +31,7 @@ async function main() {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
-    entryPoints: ['sw', 'boot', 'enroll'].map((n) => join(web, `${n}.ts`)),
+    entryPoints: ['sw', 'boot', 'enroll', 'share'].map((n) => join(web, `${n}.ts`)),
     outdir: out,
     bundle: true,
     format: 'esm',
@@ -42,7 +43,8 @@ async function main() {
     // The client imports these only on its Node paths, never reached here.
     external: ['node:*'],
   });
-  for (const f of ['boot.html', 'enroll.html', 'pages.css']) await cp(join(web, f), join(out, f));
+  for (const f of ['boot.html', 'enroll.html', 'share.html', 'pages.css'])
+    await cp(join(web, f), join(out, f));
   await cp(src('zen-wasm/pkg/zen_wasm_bg.wasm'), join(out, 'zen_wasm_bg.wasm'));
   console.log(`built ${out}`);
 }

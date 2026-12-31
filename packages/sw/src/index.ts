@@ -24,6 +24,22 @@ export { type Mount, parseMounts, type Route, route } from './mounts.js';
 export { escapeHtml } from './pages.js';
 export { parseRange, type Range } from './range.js';
 export {
+  ASK_TIMEOUT_MS,
+  askWindows,
+  listed,
+  MAX_SLOTS,
+  newSlot,
+  SHARE_PREFIX,
+  type ShareAnswer,
+  type ShareListed,
+  type ShareSlots,
+  type ShareSlotsOptions,
+  type ShareWindow,
+  shareFileUrl,
+  shareMessage,
+  shareSlots,
+} from './share.js';
+export {
   decodeMounts,
   encodeMounts,
   MOUNTS_KEY,
