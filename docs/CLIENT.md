@@ -191,11 +191,12 @@ for await (const batch of tree.changes(cursor, { waitMs: 25_000 })) { … }
 
 ```ts
 const link = await shareLink(tree, [dir, file], { ttlSecs: 86_400, label: 'for Carol' });
-const url = `https://zen.example.org/_zen/share.html#${link.fragment}`;    // the viewer comes in 11.0.3b
+const url = shareUrl('https://view.example.org/_zen/share.html', link);   // send this
 // Anyone with the URL, with no account:
 const share = await openShare('https://zen.example.org', url);
 for (const e of share.entries) console.log(e.path, e.meta.type, e.size);
 const bytes = await share.read('docs/notes.txt');
+const part = share.stream('docs/video.mp4', { offset: 1 << 20, length: 1 << 20 });
 await session.removeCredential(link.id);                                  // revoke
 ```
 
@@ -205,7 +206,8 @@ await session.removeCredential(link.id);                                  // rev
 * **Live (`mode: 'live'`):** up to 64 files, each read at its newest version as the server lists it. The link can't check that version, so a dishonest server could serve an older one or leave chunks out (it can't forge content). A re-key breaks it with `key_changed`. Use snapshots unless the file must follow edits.
 * **Only files with a file key can be shared** (`fs.setPolicy({fileKeys: true})`, then write the file again): otherwise `no_file_key`.
 * **Ends when** it expires (7 days by default, 365 at most), is revoked (`removeCredential`, listed by `credentials()` with method `share_link`), or the sharer loses read on the fs or leaves the ACL. Its pins are then released.
-* `read` holds the whole file in memory.
+* **Reading:** `read` holds the whole file in memory. `stream(path, {offset, length, readAhead})` reads in windows of whole chunks, as `Tree.readStream` does (the first about 64 KiB, doubling to about 4 MiB, 3 ahead), fetching only the pages a window touches; `size(path)` gives a snapshot file's size. A live file is read whole: a range on one is `bad_request`.
+* **The viewer page** (spec/sw.md §10, deploying in docs/SW.md §5): `shareUrl(viewer, link)` joins its URL and the link's fragment. An app sends the content origin's `/_zen/share.html` when there is one: the worker serves the files there, so images, audio and video show, media seeks, and downloads stream to disk. Without a content origin, `/unencrypted/share/share.html` on the app origin shows the list, text previews and downloads read into memory. Either page removes the fragment from the address bar once it has read it.
 
 ### The local replica (`@zen/fs`)
 

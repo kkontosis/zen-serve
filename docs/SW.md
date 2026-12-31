@@ -67,7 +67,8 @@ scripts/build-wasm.sh
 node scripts/build-sw.mjs --out /srv/zen/sw
 ```
 
-* **What it writes:** `sw.js` (a module worker), `boot.html` and `boot.js`, `enroll.html` and `enroll.js`, `pages.css` and `zen_wasm_bg.wasm`. The server serves them at `/_zen/`.
+* **What it writes:** `sw.js` (a module worker), `boot.html` and `boot.js`, `enroll.html` and `enroll.js`, `share.html` and `share.js` (the share viewer), `pages.css` and `zen_wasm_bg.wasm`. The server serves them at `/_zen/`.
+* **The share viewer on the app origin** (optional, sw.md §10): copy `share.html`, `share.js`, `pages.css` and `zen_wasm_bg.wasm` into `unencrypted_dir/share/`, so links also open at `/unencrypted/share/share.html` where there is no content origin. There it shows the list, text previews and downloads; images and media need the content origin, whose worker serves them.
 * **If `boot.html` is missing,** every navigation on the content origin gets the sandboxed 503 `starting`, and the worker is never registered.
 * **An update:** bump `BUILD` in `packages/sw/web/sw.ts`, rebuild, and replace the directory's files.
   * Browsers pick up the new worker at their next update check, which is at the latest a navigation a day after the last check. It takes over at once.
@@ -112,6 +113,7 @@ The mount `docs` with `base: '/site'` maps `https://view.example.org/docs/a/b.ht
   * `offline`
   * `starting`: the worker didn't start within 15 s
   * `integrity`: a chunk didn't verify (502)
+* **Share links** (spec/auth.md §15, with `[auth] share_links = true`): `/_zen/share.html#zs=…` opens one with no account and no enrollment. The page hands the link to the worker, which serves its files at `/~share/<slot>/<path>` under the same headers, with ranges for snapshot files (a live file is served whole, so it doesn't seek). A link that ended gets 410 `share-ended`. The worker keeps links in memory only; after the browser stops it, it asks the open viewer page for the link again.
 * **Every response,** errors included, carries the sandbox policy, `nosniff`, `no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. Pages can't load anything from another origin, and forms don't submit.
 
 ## 8. Costs

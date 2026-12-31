@@ -27,7 +27,11 @@ export type ErrorKind =
   | 'integrity'
   | 'locked'
   | 'offline'
-  | 'starting';
+  | 'starting'
+  // A share link's (sw.md §10).
+  | 'share-ended'
+  | 'share-gone'
+  | 'forbidden';
 
 const ERRORS: Record<
   string,
@@ -62,6 +66,24 @@ const ERRORS: Record<
     title: 'Starting',
     text: 'The viewer is starting. Try again in a moment.',
     reason: 'starting',
+  },
+  'share-ended': {
+    status: 410,
+    title: 'This link has ended',
+    text: 'The link was revoked or has expired.',
+    reason: 'share-ended',
+  },
+  'share-gone': {
+    status: 404,
+    title: 'Not open',
+    text: 'This shared file is no longer open here. Open the link again.',
+    reason: 'share-gone',
+  },
+  forbidden: {
+    status: 403,
+    title: 'Forbidden',
+    text: 'The person who shared this can no longer read it.',
+    reason: 'forbidden',
   },
 };
 

@@ -710,6 +710,7 @@ A live folder is a separate fs, shared with its members. A live link whose manif
   * `POST /v1/fs/file/get`: a live link's nodes only.
 * **The device.** The share's credential id is the caller's device (§3), as for API tokens.
 * **Listing and revoking.** `/v1/auth/credentials/list` shows a link as `share_link`, with its fs, whether it is live, and its expiry. `/v1/auth/credentials/remove` revokes it: the sharer, signed in interactively, or an admin. A revoked or expired link gets 401, and its pins are released by the sweeper. A sharer who leaves the ACL loses their links with their other credentials (§4); one who loses `read` keeps them, refused (403), until they expire or are removed.
+* **Viewing.** A browser opens a link in the viewer page (sw.md §10): on the content origin, `/_zen/share.html`, whose files are served through the worker, so media plays and seeks and downloads stream; on the app origin, a copy under `unencrypted_dir`, with a list, text previews and downloads. Either removes the fragment from the address bar once it has read it.
 * **Cost.** A node caches a link's fs, its pin session and its live nodes (at most 64) with the lookup, a few hundred bytes. Parts are read from the store on `share/get` only.
 
 **Threats.**

@@ -31,7 +31,7 @@ export interface Site {
 const ALLOW = 'GET, HEAD';
 
 /** A response; HEAD gets the headers and no body. */
-function respond(
+export function respond(
   req: Request,
   status: number,
   headers: Headers,
@@ -41,7 +41,8 @@ function respond(
   return new Response(req.method === 'HEAD' ? null : body, { status, headers });
 }
 
-function fail(req: Request, kind: ErrorKind, extra: Record<string, string> = {}): Response {
+/** An error page (sw.md §7) under §4's headers, with `extra` headers. */
+export function fail(req: Request, kind: ErrorKind, extra: Record<string, string> = {}): Response {
   const e = errorPage(kind);
   const html = bytes.utf8(e.html);
   const h = sandboxHeaders({
@@ -136,7 +137,7 @@ export function etagOf(e: Entry, v: ShownVersion | undefined): string | undefine
 }
 
 /** Whether `If-None-Match` matches (weak comparison, RFC 9110 §13.1.2). */
-function noneMatch(header: string, etag: string | undefined): boolean {
+export function noneMatch(header: string, etag: string | undefined): boolean {
   if (header.trim() === '*') return true;
   if (!etag) return false;
   return header.split(',').some((t) => t.trim().replace(/^W\//, '') === etag);
@@ -180,7 +181,7 @@ async function serveFile(req: Request, rep: Replica, e: Entry, name: string): Pr
  * chunk that fails to open) becomes the response's status; one after it
  * errors the body (sw.md §7).
  */
-async function started(s: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
+export async function started(s: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
   const reader = s.getReader();
   let first: ReadableStreamReadResult<Uint8Array>;
   try {
