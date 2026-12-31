@@ -127,6 +127,7 @@ async fn session_records_carry_the_method() {
         method: AuthMethod::Opaque,
         expires_unix: far_future(),
         scope: None,
+        share: None,
     };
     let tok = plant_session(&h, 2, zen_server::auth::encode_session(&info)).await;
     let (status, e) = h

@@ -37,6 +37,8 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/db-crdt` | K_db | `table_id` (16 B) | PRF key of a CRDT table's field and element tokens (zendb.md §19.2) |
 | `zen/v1/svc-aead` | the topic data key D_svc of a service id | empty | service key `K_svc`: seals svc states and output-key escrows (formats.md §13) |
 | `zen/v1/svc-inbox-frodo` | a service's inbox seed | empty | the inbox's 88-byte FrodoKEM seed, as `XOF88` (formats.md §13.3) |
+| `zen/v1/share-token` | a share link's secret S (formats.md §15) | empty | the share credential's token T (auth.md §15) |
+| `zen/v1/share-key` | a share link's secret S (formats.md §15) | empty | the share key K, sealing the share's parts |
 | `zen/v1/svc-inbox` | the combined KEM's secret of a connection (formats.md §7.6) | `u32(fs_id) ‖ lp(svc) ‖ conn` (16 B) | key sealing a connection's input chunks (formats.md §13.3) |
 
 ## Hash labels (`BLAKE3.derive_key(label, data)`)
@@ -80,6 +82,7 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/aad/svc-out` | body of an output record: `label ‖ 0x00 ‖ context`, no header (formats.md §13.1) |
 | `zen/v1/aad/svc-in` | sealed input chunk: `label ‖ 0x00`, no header or context (formats.md §13.3) |
 | `zen/v1/aad/checkpoint` | device checkpoint (kind 11; formats.md §14.2) |
+| `zen/v1/aad/share` | share part (kind 12; formats.md §15) |
 
 ## OPAQUE (auth.md §8)
 

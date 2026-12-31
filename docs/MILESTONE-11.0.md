@@ -80,6 +80,18 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Mutations,** each caught by `api_token_scopes`: the scope ignored in `require_fs`, `require_topic`, `is_admin`, `has_topic_grants`, `require_any_right`, `fs/list`, `header/get`; `require_unscoped` a no-op.
   * **Changed from the plan:** no `TokenScope` re-export from `@zen/client`. Wire types come from `@zen/wasm`, as for every other request.
   * **Checks:** `npm run check`, clippy, fmt, the server auth suite (19) and the client auth test (9) pass locally.
+  * **CI green on both runs of 9cccd97** (push 52832481040, pull_request 52832516218): client, devices, fdb, pure-rust and rust succeeded; the bench and openssh jobs were skipped. **Merged** as PR #96 (e73b8af).
+* **Step 11.0.3a** (share links: the server capability and the client API; 11.0.3b is the viewer page and Playwright):
+  * **The user's answers:** two PRs, 11.0.3a and 11.0.3b; both snapshot and live links, snapshot the default, live an opt-in documented as weaker; TD-SHARE-LIVE-MANIFEST filed for an authenticated live link (a format change, for 11.1). **Go** (the user, after the discussion).
+  * **`spec:`** auth.md §15, method 7 `share_link` (off by default): the link secret S in the fragment, its token T and share key K; snapshot and live links; what a link may read; expiry, pins, revocation; threats. api.md §17 (`share/create`, `share/get`, reading the content) and `page` on `fs/chunks/get`; formats.md §15 (share parts, sealed kind 12); keyspace.md (`sp`, the share's own upload session); labels.md (`zen/v1/share-token`, `zen/v1/share-key`, `zen/v1/aad/share`); TD-SHARE-LIVE-MANIFEST.
+  * **Changed from the plan:** a part's plaintext is a binary record (length-prefixed, as the other formats), not CBOR, since zen-core has no CBOR; it carries the node's meta plaintext rather than separate fields. Pins are capped at `max_commit_ops` (10,000 by default), not 50,000: they are checked in one transaction. A share link is refused on every other route, the public reads included, so an outsider sees no membership.
+  * **`core:`** `zen_core::share`: S → T and K, a part's binary encoding and checks, seal and open (kind 12); `spec/test-vectors/share.json`. zen-wasm exports `shareToken`, `sealSharePart`, `openSharePart` and the share wire types.
+  * **`server:`** `crates/zen-server/src/share.rs`: `share/create` (limits, pins checked to exist, quota, the 100-credential cap), `share/get`, the share caller (an empty scope plus a `ShareCap`, allowed on four routes only), and the gates in `fs/file/get`, `fs/chunks/get` (with `page`) and `fs/pages/get`, each re-checking the sharer's read in the head ACL. The share's upload session holds its pins and its parts (`sp`). `cred::delete` (revocation, the token sweep of expired links, a member leaving) closes it, and the sweeper's last release round deletes the parts and their quota. `[auth] share_links` is off by default.
+  * **`client:`** `shareLink(tree, nodes, {mode, ttlSecs, label})` and `openShare(url, link)` in `packages/client/src/share.ts`. `tree.ts`'s page layout and page checks become plain functions (`layoutOf`, `pageEntriesOf`) that both use.
+  * **Tests:** `crates/zen-server/tests/share.rs` (2): create's 400s and 403; `share/get` with `from`; pinned chunks and pages and a pinned page's chunks; the sibling, unpinned ids, a page's chunks without the page, a foreign id under a pinned page, and every other route refused; a member can't call `share/get`; live links follow an edit and refuse the sibling node; the snapshot's pins outlive an edit and the grace period; listing; revocation gives 401 and the sweeper releases the pins and the parts; expiry; the sweeper deleting an expired link; the sharer losing read (403) and leaving (401); the method off. `packages/client/test/share.test.ts` (5): a snapshot of a folder and files (CDC and fixed, inline and paged) round-trips and survives an edit, then revocation; a link reads nothing beyond its share; a live link follows an edit; reordered, dropped and moved parts and a swapped page are detected; a wrong secret, a bad link, expiry, `no_file_key`.
+  * **Mutations** (each must fail a test): the chunk pin check, the page pin check, page membership, the live node check, the live chunk list, the route allowlist, the sharer's read, pins kept on revoke, expiry ignored, parts kept by the sweeper, the token sweep skipping share links, `i` or `n` dropped from the AAD, the client's page digest check. All caught but one: giving share callers the sharer's full rights (no empty scope) survives alone, because the route allowlist already stops every route that would use them; with the allowlist also off, it is caught. Both stay, as defence in depth.
+  * **Changed from the plan:** the client API is `shareLink(tree, …)` rather than `Session.shareFiles(fs, tree, …)`: a tree already knows its fs. `openShare` reads whole files (`read`); the viewer's streaming comes with 11.0.3b. A link's `share/create` takes the server's ordinary body limit, not the 16 KB limit of the auth routes.
+  * **Checks:** `npm run check`, clippy with `-D warnings`, fmt, the server's share, auth, api and fs suites and its unit tests, and the client's share, tree, large, auth and readahead suites pass locally.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
@@ -105,7 +117,7 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   It is enforced in `Caller::require_*`. The ACL stays the only source of rights, since a scope can't widen them.
 * **Tests:** every route refuses outside the scope; the member's own removal still ends the token.
 
-**11.0.3, share links and folder shares** (sharing; builds on 11.0.2):
+**11.0.3, share links and folder shares** (sharing; builds on 11.0.2), in two PRs (the user's choice): **11.0.3a**, the spec, the server and the client API, with Rust and vitest tests; **11.0.3b**, the viewer page (`/_zen/share.html`) and Playwright in a fresh browser. As planned at the start (the design changed in 11.0.3a, below):
 * **A file share:** `https://<app>/#s=<capability>&k=<file key>`
   * The key lives in the fragment, which never reaches the server.
   * The capability is a scoped, expiring read token for one file's node and its chunks. Server-side scopes are per fs, so a scope narrower than an fs (a node, or a subtree) is this step's spike.
@@ -163,6 +175,13 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Web Push is at most once.
 * Milestone 11.1 comes after 11.0.
 
+
+## Step 11.0.3a in detail: share links
+
+* **Found in the code:** a manifest is sealed under the fs keys, so an outsider can't open it; the server sees chunk and page ids. Upload sessions already hold references until they close, and the sweeper releases them in bounded rounds. Credentials are hashed, cached 10 s, and deleted with their member.
+* **The design** (auth.md §15, api.md §17, formats.md §15): one secret S in the fragment; the server sees `T = KDF(share-token, S)`, never `K = KDF(share-key, S)`. K seals one part per entry, its index and the count in the AAD. A snapshot part carries the version's manifest (file key, size, chunks or page digests), so every byte the reader gets is checked by the link; a live part carries the node and its file key. The server pins a snapshot's ids under the share's own upload session and lets a share caller read only those ids, a pinned page's ids (with `page`), or its live nodes' current ids, while the sharer can read the fs.
+* **Cost:** a share's cache entry is its `ShareCap` (fs, session id, part count, up to 64 live nodes); parts are read on `share/get` only. Each pin is one key, each part its bytes and one key, all counted in the fs quota.
+* **Left for 11.0.3b:** the viewer page and its streaming reads; Playwright in a fresh browser. For 11.1: an authenticated live link (TD-SHARE-LIVE-MANIFEST).
 
 ## Step 11.0.2 in detail: token scopes
 

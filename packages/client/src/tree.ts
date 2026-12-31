@@ -841,28 +841,7 @@ export class Tree {
     const m = v.manifest;
     let l = this.layouts.get(m);
     if (l) return l;
-    const bytes: number[] = [0];
-    const chunks: number[] = [0];
-    if (m.version === 3) {
-      if (m.pages) {
-        for (const p of m.pages) {
-          bytes.push(bytes.at(-1)! + p.bytes);
-          chunks.push(chunks.at(-1)! + p.count);
-        }
-      } else {
-        for (const c of m.chunks!) {
-          bytes.push(bytes.at(-1)! + c.len);
-          chunks.push(chunks.length);
-        }
-      }
-    } else if (m.version === 2 && m.pages) {
-      const ps = m.pageSize!;
-      for (let p = 1; p <= m.pages.length; p++) {
-        chunks.push(Math.min(m.n, p * ps));
-        bytes.push(Math.min(m.size, p * ps * m.chunkSize));
-      }
-    }
-    l = { bytes, chunks };
+    l = layoutOf(m);
     this.layouts.set(m, l);
     return l;
   }
@@ -1037,25 +1016,7 @@ export class Tree {
 
   /** A decoded page as page `p` of `v`: its entries, or undefined when it doesn't fit there. */
   private pageEntries(v: FileVersion, p: number, d: AnyPage): PageEntries | undefined {
-    const m = v.manifest;
-    const lay = this.layout(v);
-    if (m.version === 3) {
-      const ref = m.pages![p]!;
-      if (!d.lens || d.ids.length !== ref.count) return undefined;
-      let sum = 0;
-      for (const l of d.lens) {
-        if (l < 1 || l > m.cdc.max) return undefined;
-        sum += l;
-      }
-      return sum === ref.bytes ? { ids: d.ids, lens: d.lens } : undefined;
-    }
-    if (m.version !== 2 || d.lens) return undefined;
-    const first = lay.chunks[p]!;
-    if (d.ids.length !== lay.chunks[p + 1]! - first) return undefined;
-    const lens = d.ids.map((_, j) =>
-      first + j === m.n - 1 ? m.size - (m.n - 1) * m.chunkSize : m.chunkSize,
-    );
-    return { ids: d.ids, lens };
+    return pageEntriesOf(v.manifest, this.layout(v), p, d);
   }
 
   /**
@@ -1798,6 +1759,62 @@ export interface Layout {
 export interface ChunkKey {
   fileKey?: Uint8Array;
   keyEpoch?: number;
+}
+
+/**
+ * Where each page of a paged manifest starts, in bytes and in chunks (one
+ * more entry than pages, for the end); for an inline manifest of variable
+ * chunks, where each chunk starts.
+ */
+export function layoutOf(m: AnyManifest): Layout {
+  const bytes: number[] = [0];
+  const chunks: number[] = [0];
+  if (m.version === 3) {
+    if (m.pages) {
+      for (const p of m.pages) {
+        bytes.push(bytes.at(-1)! + p.bytes);
+        chunks.push(chunks.at(-1)! + p.count);
+      }
+    } else {
+      for (const c of m.chunks!) {
+        bytes.push(bytes.at(-1)! + c.len);
+        chunks.push(chunks.length);
+      }
+    }
+  } else if (m.version === 2 && m.pages) {
+    const ps = m.pageSize!;
+    for (let p = 1; p <= m.pages.length; p++) {
+      chunks.push(Math.min(m.n, p * ps));
+      bytes.push(Math.min(m.size, p * ps * m.chunkSize));
+    }
+  }
+  return { bytes, chunks };
+}
+
+/** A decoded page as page `p` of a manifest: its entries, or undefined when it doesn't fit there. */
+export function pageEntriesOf(
+  m: AnyManifest,
+  lay: Layout,
+  p: number,
+  d: AnyPage,
+): PageEntries | undefined {
+  if (m.version === 3) {
+    const ref = m.pages![p]!;
+    if (!d.lens || d.ids.length !== ref.count) return undefined;
+    let sum = 0;
+    for (const l of d.lens) {
+      if (l < 1 || l > m.cdc.max) return undefined;
+      sum += l;
+    }
+    return sum === ref.bytes ? { ids: d.ids, lens: d.lens } : undefined;
+  }
+  if (m.version !== 2 || d.lens) return undefined;
+  const first = lay.chunks[p]!;
+  if (d.ids.length !== lay.chunks[p + 1]! - first) return undefined;
+  const lens = d.ids.map((_, j) =>
+    first + j === m.n - 1 ? m.size - (m.n - 1) * m.chunkSize : m.chunkSize,
+  );
+  return { ids: d.ids, lens };
 }
 
 function inlineIds(m: AnyManifest): Uint8Array[] | undefined {

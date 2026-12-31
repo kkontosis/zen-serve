@@ -129,6 +129,7 @@ pub async fn resolve(st: &Shared, bearer: &[u8]) -> ApiResult<Caller> {
                     .scope
                     .as_ref()
                     .map(|s| std::sync::Arc::new(crate::scope::Scope::parse(s))),
+                share: None,
             };
             st.sessions.lock().expect("session lock").insert(
                 id,
@@ -154,10 +155,12 @@ pub async fn resolve(st: &Shared, bearer: &[u8]) -> ApiResult<Caller> {
         session: id,
         acl,
         scope: info.scope,
+        share: None,
     })
 }
 
-/// Delete expired API tokens (sweeper). Returns the number removed.
+/// Delete expired API tokens and share links (sweeper), ending a share's
+/// session. Returns the number removed.
 pub async fn sweep(st: &Shared) -> ApiResult<usize> {
     let now = unix_now();
     let prefix = crate::keys::creds_prefix();
@@ -172,7 +175,8 @@ pub async fn sweep(st: &Shared) -> ApiResult<usize> {
                 let Ok(rec) = zen_proto::from_cbor::<CredRecord>(v) else {
                     continue;
                 };
-                if rec.method() != Some(METHOD) || rec.expires_unix.is_none_or(|e| e > now) {
+                let expiring = [Some(METHOD), Some(crate::share::METHOD)];
+                if !expiring.contains(&rec.method()) || rec.expires_unix.is_none_or(|e| e > now) {
                     continue;
                 }
                 if let Some((user, id)) = parse_cred_key(&prefix, k) {

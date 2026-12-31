@@ -99,6 +99,30 @@ fn put(t: &mut Box<dyn Txn>, fs: u32, s: &Session, user: &Fp, expires: Version) 
     );
 }
 
+/// Open a share link's session (auth.md §15): as [`put`], but outside the
+/// user's cap (no `uu` entry).
+pub(crate) fn put_share(t: &mut Box<dyn Txn>, fs: u32, s: &Session, user: &Fp, expires: Version) {
+    t.set(&keys::upload_session(fs, s), &encode(user, expires));
+    t.set(&keys::upload_expiry_entry(fs, expires, s), &[]);
+}
+
+/// Close session `s`, whoever holds it, as `/v1/fs/upload/close` does: a
+/// revoked share link's (auth.md §15). Closed or unknown: a no-op.
+pub(crate) async fn end(t: &mut Box<dyn Txn>, fs: u32, s: &Session) -> ApiResult<()> {
+    let Some(v) = t.get(&keys::upload_session(fs, s)).await? else {
+        return Ok(());
+    };
+    let rec = decode(&v)?;
+    if rec.expires == 0 {
+        return Ok(());
+    }
+    t.set(&keys::upload_session(fs, s), &encode(&rec.user, 0));
+    t.clear(&keys::upload_expiry_entry(fs, rec.expires, s));
+    t.set(&keys::upload_expiry_entry(fs, 0, s), &[]);
+    t.clear(&keys::upload_user_entry(fs, &rec.user, s));
+    Ok(())
+}
+
 /// The caller's open, unexpired session, read with a conflict (a close,
 /// renew or release that commits meanwhile makes this transaction retry);
 /// anything else is 412 `upload_gone`. Another user's session reads as
@@ -307,6 +331,16 @@ async fn release_round(
         // Fewer than asked: the read covered the whole range, with a
         // conflict, so no reference can be left behind.
         if got.len() < budget {
+            // A share link's parts end with its pins (keyspace.md §3.6).
+            let pp = keys::share_parts(fs, s).finish();
+            let parts = t
+                .get_range(&pp, &keys::end_of(&pp), crate::share::MAX_PARTS + 1, false)
+                .await?;
+            if !parts.is_empty() {
+                let bytes: usize = parts.iter().map(|(_, v)| v.len()).sum();
+                t.clear_range(&pp, &keys::end_of(&pp));
+                add_quota(&mut t, fs, -(bytes as i64), -(parts.len() as i64));
+            }
             t.clear(&key);
             t.clear(&entry);
             t.clear(&keys::upload_user_entry(fs, &rec.user, s));

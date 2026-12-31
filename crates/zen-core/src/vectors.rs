@@ -42,6 +42,7 @@ pub fn generate() -> Result<Vec<(&'static str, Value)>> {
         ("svc.json", svc_vectors()?),
         ("integrity.json", integrity_vectors()?),
         ("blk.json", blk_vectors()?),
+        ("share.json", share_vectors()?),
     ])
 }
 
@@ -1045,5 +1046,65 @@ fn blk_vectors() -> Result<Value> {
         "nodes": nodes,
         "root": h(&t.root),
         "records": [rec(&r1), rec(&r2)],
+    }))
+}
+
+fn share_vectors() -> Result<Value> {
+    use crate::share::{self, Content, Part, ShareKeys};
+    let secret = [0x5A; 32];
+    let keys = ShareKeys::derive(&secret);
+    let meta = |t, name: &str| fs::NodeMeta {
+        node_type: t,
+        name: name.into(),
+        mode: 0o644,
+        mtime_ms: 1_700_000_000_000,
+        xattrs: vec![],
+    };
+    let file_key = fs::FileKey {
+        key_epoch: 0,
+        key: [0x11; 32],
+    };
+    let parts = [
+        Part {
+            path: "photos".into(),
+            meta: meta(fs::NodeType::Dir, "photos"),
+            content: Content::None,
+        },
+        Part {
+            path: "photos/a.txt".into(),
+            meta: meta(fs::NodeType::File, "a.txt"),
+            content: Content::Snapshot(fs::AnyManifest::V2(fs::ManifestV2 {
+                size: 5,
+                chunk_size: 65_280,
+                n: 1,
+                file_key: Some(file_key),
+                body: fs::Body::Inline(vec![[0x22; 16]]),
+            })),
+        },
+        Part {
+            path: "photos/b.txt".into(),
+            meta: meta(fs::NodeType::File, "b.txt"),
+            content: Content::Live {
+                tree: [0; 16],
+                node: [0x33; 16],
+                file_key,
+            },
+        },
+    ];
+    let n = parts.len() as u32;
+    let mut out = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let seed = format!("share-{i}");
+        let sealed = share::seal_part(&keys, 7, i as u32, n, p, &mut DetRng::new(&seed))?;
+        out.push(json!({"index": i, "rng_seed": seed, "plaintext": h(&p.encode()?), "sealed": h(&sealed)}));
+    }
+    Ok(json!({
+        "description": "A share link (formats.md §15): its secret S, token T and key K, and the three parts of a share of fs 7 (a directory, a snapshot, a live file). Nonces come from DetRng(seed).",
+        "secret": h(&secret),
+        "token": h(&keys.token),
+        "key": h(&*kdf(labels::SHARE_KEY, &secret, &[])),
+        "fs": 7,
+        "n": n,
+        "parts": out,
     }))
 }

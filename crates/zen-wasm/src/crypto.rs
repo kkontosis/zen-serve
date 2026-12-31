@@ -66,6 +66,8 @@ export interface ManifestV3 { version: 3; size: number; n: number; cdc: CdcParam
 export interface AnyPage { ids: Uint8Array[]; lens?: number[] }
 /** The fs policy kept in the header (spec/formats.md §12). `chunking` defaults to "cdc" when set without it. */
 export interface FsPolicy { fileKeys: boolean; rekeyAfterRotate: "rewrite" | "eager" | "keep"; chunking?: "cdc" | "fixed" }
+/** A share link's part (spec/formats.md §15): a snapshot carries `manifest` (version 2 or 3, with a file key), a live file `live`, and neither means no content. */
+export interface SharePart { path: string; meta: NodeMeta; manifest?: ManifestV2 | ManifestV3; live?: { tree: Uint8Array; node: Uint8Array; fileKey: Uint8Array; keyEpoch: number } }
 /** A manifest of any version, as `openAnyManifest` returns it. */
 export type AnyManifest = (Manifest & { version: 1 }) | ManifestV2 | ManifestV3;
 /** Plaintext event body (spec/formats.md §5). With `chainId`, `dseq` and `dprev` (all three) it is a version-2 body, a link of its writer's chain (§5.1). */
@@ -1897,4 +1899,113 @@ pub fn write_op_bytes(
 #[wasm_bindgen(js_name = chainNext)]
 pub fn chain_next(prev: &[u8], op_bytes: &[u8], device_fp: &[u8]) -> R<Vec<u8>> {
     Ok(zfs::chain_next(&arr(prev)?, op_bytes, &arr(device_fp)?).to_vec())
+}
+
+// ------------------------------------------------------------------ share links
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsLive {
+    tree: serde_bytes::ByteBuf,
+    node: serde_bytes::ByteBuf,
+    file_key: serde_bytes::ByteBuf,
+    key_epoch: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsSharePart {
+    path: String,
+    meta: JsMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    live: Option<JsLive>,
+}
+
+fn share_keys(secret: &[u8]) -> R<zen_core::share::ShareKeys> {
+    Ok(zen_core::share::ShareKeys::derive(&arr(secret)?))
+}
+
+/// A share link's token T from its secret S (spec/formats.md §15).
+#[wasm_bindgen(js_name = shareToken)]
+pub fn share_token(secret: &[u8]) -> R<Vec<u8>> {
+    Ok(share_keys(secret)?.token.to_vec())
+}
+
+/// Seal part `i` of `n` of a share of `fs` under the key of the link secret.
+#[wasm_bindgen(js_name = sealSharePart)]
+pub fn seal_share_part(
+    secret: &[u8],
+    fs: u32,
+    i: u32,
+    n: u32,
+    #[wasm_bindgen(unchecked_param_type = "SharePart")] part: JsValue,
+) -> R<Vec<u8>> {
+    use zen_core::share::{Content, Part};
+    let manifest =
+        js_sys::Reflect::get(&part, &JsValue::from_str("manifest")).map_err(|_| js_err("param"))?;
+    let p: JsSharePart = from_js(part)?;
+    let content = match (p.live, manifest.is_undefined() || manifest.is_null()) {
+        (Some(_), false) => return Err(js_err("a part is a snapshot or live, not both")),
+        (Some(l), true) => Content::Live {
+            tree: arr(&l.tree)?,
+            node: arr(&l.node)?,
+            file_key: zfs::FileKey {
+                key_epoch: l.key_epoch,
+                key: arr(&l.file_key)?,
+            },
+        },
+        (None, true) => Content::None,
+        (None, false) => {
+            let version = js_sys::Reflect::get(&manifest, &JsValue::from_str("version"))
+                .ok()
+                .and_then(|v| v.as_f64());
+            Content::Snapshot(match version {
+                Some(2.0) => zfs::AnyManifest::V2(from_js::<JsManifestV2>(manifest)?.to_core()?),
+                Some(3.0) => zfs::AnyManifest::V3(from_js::<JsManifestV3>(manifest)?.to_core()?),
+                _ => return Err(js_err("a shared manifest is version 2 or 3")),
+            })
+        }
+    };
+    let part = Part {
+        path: p.path,
+        meta: p.meta.to_core()?,
+        content,
+    };
+    zen_core::share::seal_part(&share_keys(secret)?, fs, i, n, &part, &mut OsRng).map_err(core_err)
+}
+
+/// Open part `i` of `n` of a share of `fs` with the link secret.
+#[wasm_bindgen(js_name = openSharePart, unchecked_return_type = "SharePart")]
+pub fn open_share_part(secret: &[u8], fs: u32, i: u32, n: u32, sealed: &[u8]) -> R<JsValue> {
+    use zen_core::share::Content;
+    let part =
+        zen_core::share::open_part(&share_keys(secret)?, fs, i, n, sealed).map_err(core_err)?;
+    let base = JsSharePart {
+        path: part.path,
+        meta: JsMeta::from_core(part.meta),
+        live: match &part.content {
+            Content::Live {
+                tree,
+                node,
+                file_key,
+            } => Some(JsLive {
+                tree: serde_bytes::ByteBuf::from(tree.to_vec()),
+                node: serde_bytes::ByteBuf::from(node.to_vec()),
+                file_key: serde_bytes::ByteBuf::from(file_key.key.to_vec()),
+                key_epoch: file_key.key_epoch,
+            }),
+            _ => None,
+        },
+    };
+    let out = to_js(&base)?;
+    if let Content::Snapshot(m) = part.content {
+        let m = match m {
+            zfs::AnyManifest::V2(m) => to_js(&JsManifestV2::from_core(m))?,
+            zfs::AnyManifest::V3(m) => to_js(&JsManifestV3::from_core(m))?,
+            zfs::AnyManifest::V1(_) => return Err(js_err("format")),
+        };
+        js_sys::Reflect::set(&out, &JsValue::from_str("manifest"), &m)
+            .map_err(|_| js_err("format"))?;
+    }
+    Ok(out)
 }

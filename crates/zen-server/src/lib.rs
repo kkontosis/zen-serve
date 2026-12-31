@@ -32,6 +32,7 @@ pub mod passkey;
 pub mod password;
 pub mod quota;
 pub mod scope;
+pub mod share;
 pub mod state;
 pub mod statics;
 pub mod stream;
@@ -267,6 +268,8 @@ pub fn router(st: Shared) -> Router {
             "/v1/auth/tokens/create",
             post(token::create).layer(auth_limit),
         )
+        .route("/v1/share/create", post(share::create))
+        .route("/v1/share/get", post(share::get))
         .route(
             "/v1/auth/credentials/list",
             post(cred::list_endpoint).layer(auth_limit),
@@ -411,7 +414,7 @@ pub async fn sweep_once(st: &Shared) -> error::ApiResult<()> {
     }
     let n = token::sweep(st).await?;
     if n > 0 {
-        tracing::debug!(removed = n, "expired API tokens");
+        tracing::debug!(removed = n, "expired API tokens and share links");
     }
     let n = upload::sweep(st, now).await?;
     if n > 0 {

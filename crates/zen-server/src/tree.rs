@@ -233,7 +233,7 @@ fn encode_version(dev: &[u8; 32], content: &Content, manifest: &[u8]) -> Vec<u8>
     b
 }
 
-fn decode_version(v: &[u8]) -> ApiResult<([u8; 32], Content, Vec<u8>)> {
+pub(crate) fn decode_version(v: &[u8]) -> ApiResult<([u8; 32], Content, Vec<u8>)> {
     let bad = || internal("bad content version");
     if v.len() < 36 {
         return Err(bad());
@@ -1233,8 +1233,13 @@ pub async fn file_get(
     caller: Caller,
     Cbor(req): Cbor<FileGet>,
 ) -> ApiResult<Cbor<Versions>> {
-    check_read(&st, &caller, req.fs)?;
     let (tree, node) = (id16(&req.tree, "tree")?, id16(&req.node, "node")?);
+    if caller.share.is_some() {
+        st.check_fs(req.fs)?;
+        crate::share::check_file(&caller, req.fs, &tree, &node)?;
+    } else {
+        check_read(&st, &caller, req.fs)?;
+    }
     let mut t = read_txn(&st, req.read_version).await?;
     let pfx = keys::versions(req.fs, &tree, &node).finish();
     let l = &st.cfg.limits;
@@ -1286,14 +1291,32 @@ pub async fn chunks_get(
     caller: Caller,
     Cbor(req): Cbor<ChunksGet>,
 ) -> ApiResult<Cbor<Chunks>> {
-    check_read(&st, &caller, req.fs)?;
+    if caller.share.is_some() {
+        st.check_fs(req.fs)?;
+    } else {
+        check_read(&st, &caller, req.fs)?;
+    }
     if req.ids.len() > 64 {
         return Err(too_large("at most 64 chunks per request"));
     }
+    let ids = req
+        .ids
+        .iter()
+        .map(|id| id16(id, "chunk id"))
+        .collect::<ApiResult<Vec<_>>>()?;
     let mut t = read_txn(&st, None).await?;
+    if caller.share.is_some() {
+        crate::share::check_chunks(
+            &mut t,
+            &caller,
+            req.fs,
+            &ids,
+            req.page.as_deref().map(|p| p.as_slice()),
+        )
+        .await?;
+    }
     let mut chunks = Vec::new();
-    for id in &req.ids {
-        let id = id16(id, "chunk id")?;
+    for id in ids {
         chunks.push(ChunkData {
             id: id.to_vec(),
             data: t.snapshot_get(&keys::chunk(req.fs, &id)).await?,
@@ -1308,14 +1331,25 @@ pub async fn pages_get(
     caller: Caller,
     Cbor(req): Cbor<PagesGet>,
 ) -> ApiResult<Cbor<Pages>> {
-    check_read(&st, &caller, req.fs)?;
+    if caller.share.is_some() {
+        st.check_fs(req.fs)?;
+    } else {
+        check_read(&st, &caller, req.fs)?;
+    }
     if req.ids.len() > 64 {
         return Err(too_large("at most 64 pages per request"));
     }
+    let ids = req
+        .ids
+        .iter()
+        .map(|id| id16(id, "page id"))
+        .collect::<ApiResult<Vec<_>>>()?;
     let mut t = read_txn(&st, None).await?;
+    if caller.share.is_some() {
+        crate::share::check_pages(&mut t, &caller, req.fs, &ids).await?;
+    }
     let mut pages = Vec::new();
-    for id in &req.ids {
-        let id = id16(id, "page id")?;
+    for id in ids {
         pages.push(PageData {
             id: id.to_vec(),
             data: t.snapshot_get(&keys::page(req.fs, &id)).await?,

@@ -532,6 +532,7 @@ async fn content_versions_siblings_and_chunks() {
             &ChunksGet {
                 fs: 1,
                 ids: vec![ByteBuf::from(c1.to_vec()), ByteBuf::from(id(0xEE).to_vec())],
+                page: None,
             },
         )
         .await
@@ -887,6 +888,7 @@ async fn sweeper_purges_trash_and_collects_chunks() {
     let chunk = |n: u8| ChunksGet {
         fs: 1,
         ids: vec![ByteBuf::from(id(n).to_vec())],
+        page: None,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -1082,6 +1084,7 @@ async fn chunk_exists(h: &Harness, d: &Dev, c: [u8; 16]) -> bool {
             &ChunksGet {
                 fs: 1,
                 ids: vec![ByteBuf::from(c.to_vec())],
+                page: None,
             },
         )
         .await

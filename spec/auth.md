@@ -16,6 +16,7 @@ The signed ACL stays the **source of truth for membership, grants and admins**. 
 | 4 | `api_token` | API tokens: admin-issued bearer secrets for services and bots | `api_tokens` | off | no | §9 |
 | 5 | `mtls` | TLS client certificates (native TLS or a trusted proxy) | `mtls` | on, dormant until configured | no (TLS) | §10 |
 | 6 | `password_key` | Password-derived signing key: the password never leaves the client | `password_keys` | on | yes | §11 |
+| 7 | `share_link` | Share links: a bearer secret in a link's fragment, reading one share's content only | `share_links` | off | no | §15 |
 
 * The id is stored in session records and credentials; the name is used on the wire.
 * **Method 6 is the primary method**: `/v1/info` names it as `auth.default` whenever it is on.
@@ -31,6 +32,7 @@ opaque        = false   # method 3
 api_tokens    = false   # method 4
 mtls          = true    # method 5
 password_keys = true    # method 6
+share_links   = false   # method 7
 # Origin policy (§5): origin_pinning, origin_pinning_always, acl_origins.
 # Method 2 (§7): passkey_rp_id, passkey_require_uv.
 # Method 3 (§8): uses the password_* settings of method 6.
@@ -49,7 +51,7 @@ auth: { methods: [text],               // offered methods, in id order (a dorman
         password_params?: {…} }        // method 6 registration parameters (§11.2)
 ```
 
-`default` is the first offered method in the order `password_key`, `passkey`, `device_key`, `opaque`, `mtls`. API tokens are for services and never the default. Older servers send no `auth`; clients then assume `["device_key"]`.
+`default` is the first offered method in the order `password_key`, `passkey`, `device_key`, `opaque`, `mtls`. API tokens are for services and share links for outsiders; neither is ever the default. Older servers send no `auth`; clients then assume `["device_key"]`.
 
 **A method that is off:**
 * Its endpoints refuse with 403 `method_disabled`.
@@ -104,7 +106,9 @@ cred record (CBOR) = { method: u8, created_unix: u64,
                        rp_id?: text,                // method 2: the relying-party id
                        last_used_unix?: u64,        // methods 2, 3 and 5: the last sign-in
                        opaque_record?: bytes,       // method 3: the OPAQUE registration record
-                       opaque_ksf?: {m_cost_kib, t_cost, p_cost} }   // method 3: its Argon2id parameters
+                       opaque_ksf?: {m_cost_kib, t_cost, p_cost},    // method 3: its Argon2id parameters
+                       share?: { fs: u32, session: bytes(16), parts: u32,  // method 7 (§15)
+                                 live?: { tree: bytes(16), nodes: [bytes(16)] } } }
 ```
 
 Fields a server doesn't know are ignored, so a method can add its own without breaking older readers.
@@ -114,7 +118,7 @@ Fields a server doesn't know are ignored, so a method can add its own without br
 * **Limits.** A user holds at most 100 stored credentials.
 * **Privacy.** The store never returns keys, salts, secret hashes or OPAQUE records, only metadata (api.md §3.9). In particular, the public identity of a password-derived key stays on the server: other members never see it, unlike the ACL's user identities. Each credential is readable only by its owner and by admins.
 
-**Endpoints** (api.md §3.9). A user's own session can list and remove their own credentials, and add them through each method's registration endpoint (§7.2, §8.2, §10.3, §11.2). Admins can list and remove any member's. Sessions from API tokens can do none of this (§9).
+**Endpoints** (api.md §3.9). A user's own session can list and remove their own credentials, and add them through each method's registration endpoint (§7.2, §8.2, §10.3, §11.2). Admins can list and remove any member's. API tokens and share links can do none of this (§9, §15).
 
 ### 4.1 Credential ids
 
@@ -125,6 +129,7 @@ Fields a server doesn't know are ignored, so a method can add its own without br
 | `password_key` | random, chosen at registration; a password change gets a new one |
 | `api_token` | `BLAKE3.derive_key("zen-serve 2026 api token", secret)` (§9) |
 | `mtls` | `SHA-256(SubjectPublicKeyInfo)` of the certificate, DER (§10.3): the owner index finds the user from the certificate a connection presents |
+| `share_link` | `BLAKE3.derive_key("zen-serve 2026 share link", T)`, T the link's token (§15) |
 
 Device keys are not in the store: their id is the device fingerprint, and the ACL holds them.
 
@@ -623,6 +628,7 @@ Signing in never gives the server a key to the data. Which methods can also **un
 | 4 `api_token` | yes | no |
 | 5 `mtls` | yes | no: the certificate's private key stays in the TLS stack (the browser, the OS key store, a smart card, or the proxy), which can sign handshakes but derives no secret a keyslot could use |
 | 6 `password_key` | yes | yes: the client holds the password, so it can also open or create a passphrase keyslot (formats.md §6, type 1) |
+| 7 `share_link` | one share's content only | no: the link carries the share key and file keys of what it shares, never fs keys |
 
 For method 6 the sign-in key and a passphrase keyslot are independent derivations, with separate salts and labels: neither reveals the other. Using the same password for both is the user's choice. The server already holds an offline-guessable verifier for each (§11.4).
 
@@ -673,3 +679,43 @@ Removing a member is one client flow, run by an admin (`removeMember` in `@zen/c
 * every epoch key up to the removal, so every value, event and chunk sealed until then, wherever they kept or can still obtain a copy
 * the file keys of files they read, which open later versions that keep them (`rewrite` and `keep`)
 * the naming key NK, which isn't rotated (GAPS G2), so they can compute the key tokens, topic ids and node ids of names they guess, and follow the counts and sizes of what they still observe (zendb.md §15)
+
+## 15. Method 7: share links
+
+A share link gives one file, or a snapshot of a folder, to anyone holding the link, with no account. **Off by default** (`[auth] share_links = false`): a link takes data outside the membership.
+
+The link carries a 32-byte secret S in its URL fragment, which browsers never send (formats.md §15). From S the client derives the share's token T, which the server sees, and the share key K, which it doesn't. K seals the share's **parts**: per file, its meta and either a snapshot of its manifest or its node and file key.
+
+**Two kinds of link:**
+
+| | Snapshot (the default) | Live |
+|---|---|---|
+| What it shows | the shared versions, as they were when shared | the file's newest version |
+| What it shares | files and folders (up to 1,000 entries) | up to 64 files, no folders |
+| Part content | the version's manifest (formats.md §15, content 1) | the node and its file key (content 2) |
+| Integrity | as a member's: the manifest authenticates size, chunk order and page digests | the server picks the version and the chunk order; content can't be forged, but it can be rolled back, reordered or cut short |
+| Server storage | the share pins the shared chunks and pages until it ends | none beyond the parts |
+| Ends when | revoked, expired, or the sharer loses `read` or leaves | the same, and a re-key of the file breaks it (`key_changed`) |
+
+A live folder is a separate fs, shared with its members. A live link whose manifest the recipient can check is TD-SHARE-LIVE-MANIFEST.
+
+* **Sharing.** A member with fs `read` calls `POST /v1/share/create` (api.md §17), signed in with any method but a share link, with T, the sealed parts and, for a snapshot, the ids of the chunks and pages to pin, or for a live link, its nodes. The server stores the credential under the id `BLAKE3.derive_key("zen-serve 2026 share link", T)`, owned by the sharer, and the parts beside it. The response gives the id and the expiry. Only files with a file key can be shared (fs.md §4.2): the client refuses a version under the fs keys (`no_file_key`).
+* **Expiry.** Every link expires: `ttl_secs` defaults to 7 days and is capped at 365. Links count toward the sharer's 100 credentials (§4).
+* **Pins.** A share holds its pins like an upload session (api.md §12.1): one reference per chunk and page, released by the sweeper once the share ends. So editing or deleting the shared files doesn't break a snapshot, and its content stays in the fs quota until the link ends.
+* **Use.** The recipient's client sends `Authorization: Bearer zen_sh_…` (T in base64url). The server checks it as an API token (§9): the method is on, the credential exists and hasn't expired, and the sharer is a member of the head ACL. It caches the lookup for 10 s.
+* **Rights.** A share credential reaches only its own share. Every other route refuses it (403), the stream included, and so do the public reads open to members (`acl/get`, `devices/get`, `grv`): an outsider sees no membership. What it may do, each time only while the sharer still has fs `read` on the share's fs in the head ACL:
+  * `POST /v1/share/get`: the share's parts.
+  * `POST /v1/fs/pages/get`: a snapshot's pinned pages; a live link's pages listed by a current version of one of its nodes.
+  * `POST /v1/fs/chunks/get`: a snapshot's directly pinned chunks, or the chunks listed in a page the share may read, named by `page`; a live link's chunks listed by a current inline version of one of its nodes, or in a page it may read, named the same way.
+  * `POST /v1/fs/file/get`: a live link's nodes only.
+* **The device.** The share's credential id is the caller's device (§3), as for API tokens.
+* **Listing and revoking.** `/v1/auth/credentials/list` shows a link as `share_link`, with its fs, whether it is live, and its expiry. `/v1/auth/credentials/remove` revokes it: the sharer, signed in interactively, or an admin. A revoked or expired link gets 401, and its pins are released by the sweeper. A sharer who leaves the ACL loses their links with their other credentials (§4); one who loses `read` keeps them, refused (403), until they expire or are removed.
+* **Cost.** A node caches a link's fs, its pin session and its live nodes (at most 64) with the lookup, a few hundred bytes. Parts are read from the store on `share/get` only.
+
+**Threats.**
+* **The link is the secret.** Whoever has it reads the share until it ends: a link pasted into a chat, a ticket or a browser's history is readable there. Keep expiries short, and revoke links that are no longer needed.
+* **The server sees T, never K.** It learns which chunks and pages a share pins, which ones the recipient fetches and when, the parts' sizes and count (so roughly how many files a folder share holds), and the recipient's address. It can't read names, sizes or content.
+* **Nothing beyond the share.** A link can't list trees, read metas or other nodes, or fetch content its share doesn't pin or, live, its nodes don't list. A link to one file can't read its sibling, on the server's side by these checks, and on the client's by the keys: the link holds only its files' keys.
+* **Live links trust the server's order.** Chunks are bound to the file key, the fs and the chunk id (formats.md §11.4), so a live recipient never takes forged bytes for the file's. But it can't open the current manifest, so a server can serve an older version, or the current one's chunks reordered or cut short, and the recipient can't tell. Use a snapshot when that matters.
+* **What the sharer can't take back.** Revoking ends the link on the server, but someone who already read the share keeps what they read. Someone who kept a file key can open that file's later versions while they keep the same key, if they ever get the chunks. `rekey_after_rotate = eager` with a rotation (§14) ends that too.
+

@@ -50,6 +50,7 @@ opaque = false         # 3: OPAQUE passwords (not implemented yet)
 api_tokens = false     # 4: admin-issued bearer tokens for services
 mtls = true            # 5: TLS client certificates (dormant without [tls] client_ca or a trusted proxy)
 password_keys = true   # 6: password-derived keys, the default method
+share_links = false    # 7: share links for outsiders (spec/auth.md §15)
 # Origin policy (spec/auth.md §5).
 origin_pinning = true            # 7b: pin the first origin while public_origins is empty
 origin_pinning_always = false    # keep 7b alongside public_origins (risky)

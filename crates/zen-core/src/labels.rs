@@ -62,6 +62,10 @@ pub const DB_CRDT: &str = "zen/v1/db-crdt";
 pub const SVC_AEAD: &str = "zen/v1/svc-aead";
 /// KDF: the key sealing a connection's input chunks (spec/formats.md §13.3).
 pub const SVC_INBOX: &str = "zen/v1/svc-inbox";
+/// KDF: a share link's token T, from its secret S (spec/formats.md §15).
+pub const SHARE_TOKEN: &str = "zen/v1/share-token";
+/// KDF: a share link's key K, sealing its parts, from its secret S.
+pub const SHARE_KEY: &str = "zen/v1/share-key";
 /// Hash: fingerprint of public key material.
 pub const FINGERPRINT: &str = "zen/v1/fingerprint";
 /// Hash: chain hash of a signed ACL document.
@@ -131,6 +135,8 @@ pub const AAD_SVC_OUT: &str = "zen/v1/aad/svc-out";
 pub const AAD_SVC_IN: &str = "zen/v1/aad/svc-in";
 /// AAD domain: device checkpoint (kind 11).
 pub const AAD_CHECKPOINT: &str = "zen/v1/aad/checkpoint";
+/// AAD domain: share part (kind 12).
+pub const AAD_SHARE: &str = "zen/v1/aad/share";
 
 /// Signature domain prefix, prepended to every signed message.
 pub const SIG_DOMAIN: &str = "zen/v1/sig";
@@ -193,6 +199,8 @@ pub const ALL: &[&str] = &[
     DB_CRDT,
     SVC_AEAD,
     SVC_INBOX,
+    SHARE_TOKEN,
+    SHARE_KEY,
     FINGERPRINT,
     ACL_CHAIN,
     RANGE_HASH,
@@ -226,6 +234,7 @@ pub const ALL: &[&str] = &[
     AAD_SVC_OUT,
     AAD_SVC_IN,
     AAD_CHECKPOINT,
+    AAD_SHARE,
     SIG_DOMAIN,
     SIG_DEVICE_CERT,
     SIG_COMMIT,
