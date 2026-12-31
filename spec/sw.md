@@ -10,9 +10,9 @@ Built in milestone 9 (`@zen/sw`, docs/MILESTONE-9.md). The isolation model rests
 
 * **One per deployment,** next to the app origin(s). It is configured on the server: `[content] origins`, the content origins, and `[content] dir`, the directory the `/_zen/` files are served from (api.md §10; deploying, docs/SW.md) and routed by the request's `Host`. It needs `public_origins` set: they are the app origins enrollment trusts (§8).
 * **The server answers on it** only:
-  * `/_zen/*`: fixed, trusted files. They are the worker (`/_zen/sw.js`, served with `Service-Worker-Allowed: /` and registered with scope `/`), the bootstrap page, the enrollment page, their scripts and wasm, and `/_zen/config.json` (§8).
+  * `/_zen/*`: fixed, trusted files. They are the worker (`/_zen/sw.js`, served with `Service-Worker-Allowed: /` and registered with scope `/`), the bootstrap page, the enrollment page, the share viewer (§10), their scripts and wasm, and `/_zen/config.json` (§8).
   * `/v1/*`: the API, as on the app origin. The content origin is an accepted sign-in origin.
-* **Every other path is the worker's.** The worker passes `/_zen/*` and `/v1/*` to the network and answers everything else itself. Before the worker is installed, or after the site data was cleared, those requests reach the server:
+* **Every other path is the worker's.** The worker passes `/_zen/*` and `/v1/*` to the network and answers everything else itself: `/~share/*` from the share links its pages opened (§10), the rest from the mounts. Before the worker is installed, or after the site data was cleared, those requests reach the server:
   * a navigation (`Sec-Fetch-Mode: navigate`) gets the bootstrap page, which registers the worker and then reloads the same URL
   * anything else gets 503 with `Zen-Reason: starting`, under §4's headers
   * nothing from `/unencrypted` is served on the content origin
@@ -20,7 +20,7 @@ Built in milestone 9 (`@zen/sw`, docs/MILESTONE-9.md). The isolation model rests
   * It takes over at once: `install` keeps the worker's wasm in Cache Storage (`zen-sw-<build>`, so a stopped worker starts offline) and calls `skipWaiting()`; `activate` drops the caches of other builds and calls `clients.claim()`. An updated `/_zen/sw.js` takes over the same way, at the browser's next update check (`registration.update()`, or a navigation more than a day after the last check).
   * The bootstrap page registers `/_zen/sw.js` (`{type: "module", scope: "/"}`) and reloads the URL once the page is controlled, so the worker answers it. If the page is already controlled, the worker answered it, so the bootstrap page only reloads.
   * A message `{type: "zen-restart"}` from a page of the content origin (the enrollment page, §8) makes the worker drop what it started, so the next request starts it again with the new device and mounts.
-* **The bootstrap and enrollment pages run scripts,** under a strict policy: `script-src 'self'`, Trusted Types, `frame-ancestors 'none'`. They reflect no input into the page. Content can navigate to them but can't run code in them.
+* **The bootstrap, enrollment and share viewer pages run scripts,** under a strict policy: `script-src 'self'`, Trusted Types, `frame-ancestors 'none'`. They reflect no input into the page. Content can navigate to them but can't run code in them.
 
 ## 2. Mounts
 
@@ -195,3 +195,63 @@ The worker signs in as a **device of the member**, registered in the signed ACL 
 * **The server sees** what a replica of each mounted tree shows (fs.md §10): which tree, which pages and chunks are fetched, and when. It also learns that this device signs in from the content origin.
 * **The page's own requests** never reach the server: the worker answers them all, from the replica. So which file is viewed, and which part, shows only as chunk fetches for what isn't kept yet.
 * A pinned mount (the replica's `pin`, CLIENT.md §8) fetches everything ahead, which hides what is read at the cost of storage.
+* **Share links** (§10) show the server what auth.md §15 says. The worker holds a link's secret only in memory, beside the page that gave it.
+
+## 10. Share links
+
+A share link (auth.md §15) opens in the **viewer page**: one page, `share.html`, with its script `share.js`, `pages.css` and the wasm, all referenced relatively. `scripts/build-sw.mjs` builds them into the content directory with the rest of `/_zen/`.
+
+* **Two homes:**
+  * **The content origin:** `/_zen/share.html`. Files are served through the worker (below), so images, audio and video show in the page, media seeks, and downloads stream to disk.
+  * **The app origin:** the four files copied by the operator into `unencrypted_dir/share/`, giving `/unencrypted/share/share.html`. It has no worker there, and the server's default `csp` blocks `blob:` images and media, so it shows the list and a text preview, and saves files as downloads. The page says so, and points to the content origin for previews and media.
+* **The link** is the page's URL with the fragment `#zs=<secret>` (formats.md §15). `shareUrl(viewer, link)` (CLIENT.md) joins the two.
+* **Which home** the page is in: it fetches `/_zen/config.json`. A 200 with a JSON object holding `app_origins` as a list means the content origin. Anything else, the app origin.
+* **The secret:** the page reads the fragment, then removes it from the address bar (`history.replaceState`, the same URL without the fragment), so it isn't left there for a shoulder or a screenshot. The secret is kept in memory only, in the page and, on the content origin, in the worker. It is never written to storage. A reload of the page has no secret and says so: open the link again.
+* **The page builds its DOM** with `createElement` and `textContent` only. Names come from the share and are never parsed as HTML. It runs under the server's `csp` (Trusted Types), as the bootstrap and enrollment pages do (§1).
+
+**On the content origin.**
+* **The handoff:** the page makes sure the worker controls it: it registers `/_zen/sw.js` as the bootstrap page does (§1) and waits for `controllerchange`. Then it sends the worker `{type: "zen-share", slot, link}` with a `MessagePort`:
+  * `slot` is 16 random bytes in lowercase hex, new for each page load.
+  * `link` is the fragment, `zs=<secret>`.
+  * The worker answers on the port with `{ok: true, live, expiresUnix, entries: [{path, type, size?, contentType?}]}` or `{ok: false, code}`. `code` is the error code (`expired`, `unauthorized`, `forbidden`, `bad_link`, `network`, …).
+* **The worker** accepts `zen-share` only from a window client of its own origin, as `zen-restart` (§1). It opens the share (`openShare`) and keeps it under the slot in memory. It keeps at most 16 slots, dropping the least recently used: a dropped slot comes back as after a restart (below).
+* **A shared file** is served at `/~share/<slot>/<path>`, where `<path>` is the entry's path, each segment percent-encoded. `~` can't start a mount name (§2), so no mount is shadowed. The worker answers these before the mounts (§3).
+  * The segments are decoded and refused as in §3 (400), then joined with `/`. A path the share doesn't hold, or a folder, is 404.
+  * GET and HEAD only, else 405.
+  * Every response carries §4's headers, so no shared script runs, in the viewer page or in a tab it opens.
+  * `Content-Type` is §5's, from the entry's name and its `zen.content_type` xattr.
+  * `?download=1` adds `Content-Disposition: attachment; filename*=UTF-8''<the name, percent-encoded>`.
+* **A snapshot file** is served as §6 serves a version:
+  * a strong `ETag` `"<slot>.<index of the entry>"`, with `If-None-Match` honoured (304)
+  * `Accept-Ranges: bytes`, a single `Range` (206, or 416 with `Content-Range: bytes */size`), and `If-Range`
+  * the body streamed window by window (the share's `stream`), each page checked against the manifest
+* **A live file** gets 200 and the whole file streamed, with no `Content-Length` and `Accept-Ranges: none`; any `Range` is ignored. The worker can't know the size without reading the newest version's manifest, which the link can't open (auth.md §15). So a live video doesn't seek.
+* **An unknown slot** (the browser stopped the worker and started it again, or the slot was dropped): the worker asks its window clients of the same origin, sending each `{type: "zen-share-ask", slot}` with a `MessagePort`. A viewer page holding that slot answers `{link}`, and the worker opens the share again under that slot. The first answer within 2 s wins. With none, the worker gives 404 with `Zen-Reason: share-gone`. A viewer page answers only for its own slot, and only to its own worker (`navigator.serviceWorker`'s messages).
+* **The page shows** the entries, folders first and then files, each group sorted by path:
+  * text (`text/*`, JSON, at most 1 MiB): a preview, fetched from the worker and shown as text
+  * images: `<img>`
+  * audio and video: `<audio>` and `<video>` with controls
+  * HTML, SVG and PDF: a link opening a new tab
+  * every file: a download link (`?download=1`)
+
+  All of these point at the worker's `/~share/<slot>/…` URLs. A folder share's HTML can link its own files relatively.
+* **Errors** from the worker, each under §4's headers, as a short page:
+
+  | Status | When | `Zen-Reason` |
+  |---|---|---|
+  | 400, 404, 405, 416 | as §3 and §6 | |
+  | 404 | an unknown slot that no page answers for | `share-gone` |
+  | 410 | the link is revoked or has expired (401 `unauthorized` or `expired`), or a live file was re-keyed (`key_changed`) | `share-ended` |
+  | 403 | the sharer lost `read` (403) | `forbidden` |
+  | 502 | a page, a chunk or a part fails to verify (`format`, `integrity`) | `integrity` |
+  | 503 | the server can't be reached (`network`, `offline`) | `offline` |
+  | 500 | anything else | |
+
+  An error after the body has started errors the stream, as in §7. The page shows "This link has ended" for `share-ended`, at the handoff or on a file, and reloads its list after `share-gone`.
+
+**On the app origin.** The page opens the share itself (`openShare`, against its own origin's `/v1`), shows the entries as above, previews text (at most 1 MiB, read whole), and saves a file by reading it whole into a `Blob` and clicking a link with `download` set to its name. A whole file is in memory while it is saved, so large files belong on the content origin.
+
+**What it shows to whom.**
+* **The server** sees what auth.md §15 lists: the page's request (without the fragment, which browsers never send), the token, and the pages and chunks fetched. The worker's answers to the page reach the server only as those fetches.
+* **A shared page** runs no script (§4), so it can't read the slot table, the secret, or the worker's vault. On a browser enrolled as a viewer (§8), a shared page can embed the viewer's own mounted files, since they share the origin, but it can't send them anywhere: §4 refuses every load from another origin, forms and scripts.
+* **`/~share/` URLs** are in the browser's history once opened in a tab. The slot alone opens nothing once its page is closed: the worker asks the open pages (above), and none holds it.

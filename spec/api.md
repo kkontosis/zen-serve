@@ -597,7 +597,7 @@ A receiver keeps the newest hlc it accepted per `(topic, sender, stream id)`, wh
   * `"replicated"`: the store's current generation (keyspace.md §3.11), written by `zen-serve static push` (operations.md §9), so every node serves the same files. `ETag` is `"s<hex sha256[0..16]>"` (the first 16 bytes of the file's SHA-256). A push replaces the generation whole; the one before is kept until the next push, so downloads in flight finish. Before the first push, nothing is served (404).
 * **The content origin** (milestone 9, sw.md §1): a request whose `Host` is a configured content origin (`[content] origins`, its scheme ignored) gets only `/_zen/*` and `/v1/*`, and nothing from `/unencrypted`:
   * `GET /_zen/config.json`: `{"app_origins": [text]}` (JSON), the `public_origins` (sw.md §8), with `Cache-Control: no-store`.
-  * `GET /_zen/<path>`: a file of `[content] dir` (the service worker, its bootstrap and enrollment pages, their scripts and wasm), under the server's `csp`, with ranges as above. `/_zen/sw.js` also carries `Service-Worker-Allowed: /`.
+  * `GET /_zen/<path>`: a file of `[content] dir` (the service worker, its bootstrap, enrollment and share viewer pages, their scripts and wasm), under the server's `csp`, with ranges as above. `/_zen/sw.js` also carries `Service-Worker-Allowed: /`.
   * Any other navigation (`Sec-Fetch-Mode: navigate`, or, without that header, an `Accept` naming `text/html`): `<dir>/boot.html`, the bootstrap page, under the server's `csp`, with `Cache-Control: no-store`.
   * Anything else: 503 with `Zen-Reason: starting`, a short HTML page under exactly sw.md §4's headers.
   * The content origins are accepted sign-in origins (auth.md §5, with `public_origins`).
