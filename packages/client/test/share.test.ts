@@ -8,6 +8,7 @@ import {
   openShare,
   ROOT,
   shareLink,
+  shareUrl,
   Transport,
   Tree,
   type UnlockedFs,
@@ -66,6 +67,27 @@ function tamper(path: string, edit: (body: Uint8Array) => Uint8Array): typeof fe
   };
 }
 
+async function collect(st: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const out: Uint8Array[] = [];
+  for (const r = st.getReader(); ; ) {
+    const x = await r.read();
+    if (x.done) return bytes.concat(...out);
+    out.push(x.value);
+  }
+}
+
+/** A `fetch` that counts requests to `path`. */
+function counting(path: string): { fetch: typeof fetch; n: () => number } {
+  let n = 0;
+  return {
+    fetch: (input, init) => {
+      if (String(input).endsWith(path)) n++;
+      return fetch(input, init);
+    },
+    n: () => n,
+  };
+}
+
 describe('share links', () => {
   let t: Tree;
   let small: Uint8Array;
@@ -76,7 +98,23 @@ describe('share links', () => {
   let g: Uint8Array;
   let h: Uint8Array;
   let sib: Uint8Array;
+  /** A tree cutting by content: this world's small values give no default parameters. */
+  let tc: Tree;
+  let cdcSmall: Uint8Array;
+  let cdcBig: Uint8Array;
+  let cs: Uint8Array;
+  let cb: Uint8Array;
   beforeAll(async () => {
+    tc = ufs.tree(Tree.newId(), { cdc: { min: 64, avgBits: 8, max: 1984 } });
+    cdcSmall = random(3000);
+    cdcBig = random(200_000);
+    cs = await tc.create(ROOT, 'cdc-small.bin');
+    cb = await tc.create(ROOT, 'cdc-big.bin');
+    expect((await tc.writeFile(cs, cdcSmall)).manifest.version).toBe(3);
+    await tc.writeFile(cb, cdcBig);
+    const [vb] = await tc.versions(cb);
+    expect(vb!.manifest.version).toBe(3);
+    expect(vb!.pages.length).toBeGreaterThan(1);
     t = ufs.tree(Tree.newId());
     small = random(5000);
     big = random(400_000);
@@ -206,6 +244,89 @@ describe('share links', () => {
     ).toBe(403);
   });
 
+  it('streams ranges, across page edges, fetching only the pages a range touches', async () => {
+    await ufs.setPolicy({ chunking: 'fixed' });
+    const wide = random(4_200_000);
+    const k = await t.create(ROOT, 'wide.bin');
+    await t.writeFile(k, wide);
+    await ufs.setPolicy({ chunking: 'cdc' });
+    const [vk] = await t.versions(k);
+    expect(vk!.manifest.version).toBe(2);
+    expect(vk!.pages.length).toBeGreaterThan(1);
+    const [vg] = await t.versions(g);
+    const link = await shareLink(t, [g, h, k]);
+    const pages = counting('/v1/fs/pages/get');
+    const s = await openShare(w.server.url, link.fragment, { fetch: pages.fetch });
+    expect([s.size('big.bin'), s.size('fixed.bin'), s.size('wide.bin')]).toEqual([
+      400_000, 9000, 4_200_000,
+    ]);
+    const edgeOf = (m: NonNullable<typeof vg>['manifest']) =>
+      m.version === 3 ? m.pages![0]!.bytes : m.version === 2 ? m.pageSize! * m.chunkSize : 0;
+    for (const [name, data, m] of [
+      ['big.bin', big, vg!.manifest],
+      ['wide.bin', wide, vk!.manifest],
+      ['fixed.bin', fixed, undefined],
+    ] as const) {
+      const edge = m ? edgeOf(m) : 65_280;
+      const cases: [number, number | undefined][] = [
+        [0, 1],
+        [edge - 1, 2],
+        [edge, 10],
+        [edge - 70_000, 140_000],
+        [data.length - 5, undefined],
+        [3, 0],
+        [data.length, undefined],
+        [0, undefined],
+      ];
+      for (const [o, length] of cases) {
+        const offset = Math.max(0, o);
+        const want = data.subarray(offset, length === undefined ? data.length : offset + length);
+        const got = await collect(s.stream(name, { offset, length }));
+        expect(bytes.equal(got, want), `${name} ${offset}+${length}`).toBe(true);
+      }
+    }
+    // Content-defined chunks, inline and paged (version 3).
+    const [vb] = await tc.versions(cb);
+    const lc = await openShare(w.server.url, (await shareLink(tc, [cs, cb])).fragment);
+    for (const [name, data, edge] of [
+      ['cdc-big.bin', cdcBig, edgeOf(vb!.manifest)],
+      ['cdc-small.bin', cdcSmall, 1000],
+    ] as const) {
+      for (const [o, length] of [
+        [0, 1],
+        [edge - 1, 2],
+        [edge, 10],
+        [edge - 5000, 10_000],
+        [data.length - 5, undefined],
+        [0, undefined],
+      ] as [number, number | undefined][]) {
+        const offset = Math.max(0, o);
+        const want = data.subarray(offset, length === undefined ? data.length : offset + length);
+        const got = await collect(lc.stream(name, { offset, length }));
+        expect(bytes.equal(got, want), `${name} ${offset}+${length}`).toBe(true);
+      }
+    }
+    // A range in the last page fetches that page only, and once.
+    const tail = await collect(s.stream('wide.bin', { offset: wide.length - 100 }));
+    expect(bytes.equal(tail, wide.subarray(wide.length - 100))).toBe(true);
+    const fresh = await openShare(w.server.url, link.fragment, { fetch: pages.fetch });
+    const at = pages.n();
+    await collect(fresh.stream('wide.bin', { offset: wide.length - 100 }));
+    expect(pages.n() - at).toBe(1);
+    await collect(fresh.stream('wide.bin', { offset: wide.length - 50 }));
+    expect(pages.n() - at).toBe(1);
+    // Refusals: a folder, a path not shared, a negative offset.
+    expect(() => s.stream('nope')).toThrow(ZenError);
+    expect(() => s.stream('big.bin', { offset: -1 })).toThrow(ZenError);
+    // The viewer's URL.
+    expect(shareUrl('https://v.example/_zen/share.html#old', link)).toBe(
+      `https://v.example/_zen/share.html#${link.fragment}`,
+    );
+    expect(shareUrl(new URL('https://v.example/s'), `#${link.fragment}`)).toBe(
+      `https://v.example/s#${link.fragment}`,
+    );
+  });
+
   it('a live link follows edits, and only its own files', async () => {
     const node = await t.create(ROOT, 'live.txt');
     await t.writeFile(node, utf8('one'));
@@ -214,6 +335,14 @@ describe('share links', () => {
     expect(s.live).toBe(true);
     expect(s.entries.map((e) => [e.path, e.size])).toEqual([['live.txt', undefined]]);
     expect(bytes.fromUtf8(await s.read('live.txt'))).toBe('one');
+    expect(s.size('live.txt')).toBeUndefined();
+    let e0: unknown;
+    try {
+      s.stream('live.txt', { offset: 1 });
+    } catch (x) {
+      e0 = x;
+    }
+    expect((e0 as ZenError).code).toBe('bad_request');
     const [v] = await t.versions(node);
     await t.writeFile(node, big, { replaces: [v!.dot] });
     expect(bytes.equal(await s.read('live.txt'), big)).toBe(true);
@@ -272,6 +401,9 @@ describe('share links', () => {
     });
     const why = await refused(s.read('big.bin'));
     expect(why.code, why.message).toBe('format');
+    // And so is a window of that page, read as a range.
+    const r = await refused(collect(s.stream('big.bin', { offset: 10, length: 100 })));
+    expect(r.code, r.message).toBe('format');
   });
 
   it('a wrong secret, a bad link, expiry and files under the fs keys', async () => {

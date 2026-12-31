@@ -102,7 +102,9 @@ export {
   type SharedEntry,
   type ShareLink,
   type ShareOptions,
+  type ShareStreamOptions,
   shareLink,
+  shareUrl,
 } from './share.js';
 export {
   type CheckpointPush,
