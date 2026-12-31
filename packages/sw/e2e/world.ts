@@ -21,6 +21,7 @@ import {
   fullGrants,
   member,
   ROOT,
+  type Session,
   Tree,
   type UnlockedFs,
   zw,
@@ -137,6 +138,8 @@ export interface SwWorld {
   nodes: Map<string, Uint8Array>;
   /** fs 1 unlocked by the admin in Node, for reads beside the worker's (close it). */
   unlock(): Promise<UnlockedFs>;
+  /** The admin's session (the share tests revoke links with it). */
+  session: Session;
   stop(): Promise<void>;
 }
 
@@ -180,6 +183,8 @@ async function writeSite(
 export interface SwWorldOptions {
   /** More files below `/site`, by path, each given as a source to stream (the bench). */
   extra?: Map<string, () => FileSource>;
+  /** The server's `[auth]` settings (the share tests turn on `share_links`). */
+  auth?: Record<string, string | number | boolean | string[]>;
 }
 
 /** Start the world. */
@@ -213,11 +218,17 @@ export async function startSwWorld(o: SwWorldOptions = {}): Promise<SwWorld> {
   await cp(join(here, 'app/index.html'), join(appDir, 'index.html'));
   await cp(join(CONTENT, 'zen_wasm_bg.wasm'), join(appDir, 'zen_wasm_bg.wasm'));
   await writeFile(join(appDir, 'dot.png'), PNG);
+  // The share viewer on the app origin, as an operator copies it (sw.md §10).
+  const viewerDir = join(tmp, 'unencrypted', 'share');
+  for (const f of ['share.html', 'share.js', 'pages.css', 'zen_wasm_bg.wasm']) {
+    await cp(join(CONTENT, f), join(viewerDir, f));
+  }
 
   const server = await spawnServer({
     port,
     top: { public_origins: [app], unencrypted_dir: join(tmp, 'unencrypted') },
     extra: `[content]\norigins = ["${content}"]\ndir = "${contentDir}"\n`,
+    ...(o.auth ? { auth: o.auth } : {}),
   });
   const client = await connect(server.url, { origin: app });
   const admin = testUser(1);
@@ -244,6 +255,7 @@ export async function startSwWorld(o: SwWorldOptions = {}): Promise<SwWorld> {
     contentDir,
     appPage: (origin = app) => `${origin}/unencrypted/sw-app/index.html`,
     unlock: () => session.fs(1).unlock({ device: admin.device }),
+    session,
     async stop() {
       await server.stop();
       await rm(tmp, { recursive: true, force: true });
