@@ -40,6 +40,8 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/share-token` | a share link's secret S (formats.md §15) | empty | the share credential's token T (auth.md §15) |
 | `zen/v1/share-key` | a share link's secret S (formats.md §15) | empty | the share key K, sealing the share's parts |
 | `zen/v1/svc-inbox` | the combined KEM's secret of a connection (formats.md §7.6) | `u32(fs_id) ‖ lp(svc) ‖ conn` (16 B) | key sealing a connection's input chunks (formats.md §13.3) |
+| `zen/v1/recovery-device` | an account recovery key R (formats.md §7.7) | empty | the recovery device's device secret |
+| `zen/v1/recovery-seal` | an account recovery key R (formats.md §7.7) | empty | AEAD key sealing the member's identity seed |
 
 ## Hash labels (`BLAKE3.derive_key(label, data)`)
 
@@ -63,6 +65,7 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/blk-leaf` | `leaf(i)`, the hash of a stored block of a volume (blk.md §2) |
 | `zen/v1/blk-node` | `hash(l, j)`, the hash of a volume's tree node (blk.md §2) |
 | `zen/v1/blk-root` | `RH`, the hash of a volume's root record, chaining its roots and naming them in checkpoints (blk.md §3) |
+| `zen/v1/recovery-code` | the 3-byte check of an account recovery key's code, from R (formats.md §7.7) |
 
 ## AAD domains (`label ‖ 0x00 ‖ header ‖ context`)
 
@@ -83,6 +86,7 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/aad/svc-in` | sealed input chunk: `label ‖ 0x00`, no header or context (formats.md §13.3) |
 | `zen/v1/aad/checkpoint` | device checkpoint (kind 11; formats.md §14.2) |
 | `zen/v1/aad/share` | share part (kind 12; formats.md §15) |
+| `zen/v1/aad/recovery-identity` | a sealed identity: `label ‖ 0x00 ‖ user_fp ‖ device_fp`, no header (formats.md §7.7) |
 
 ## OPAQUE (auth.md §8)
 
@@ -105,6 +109,7 @@ Every KDF context, AAD domain and signature purpose uses a unique label from thi
 | `zen/v1/sig/event` | device | reserved: events are chained (formats.md §5.1) and their chains named by device checkpoints |
 | `zen/v1/sig/tree-checkpoint` | device | reserved: tree states ride in device checkpoints (fs.md §9, formats.md §14) |
 | `zen/v1/sig/password-session` | password-derived key | sign-in challenge (formats.md §7.5, §10) |
+| `zen/v1/sig/recovery-session` | recovery device | sign-in challenge (formats.md §7.7, §10) |
 | `zen/v1/sig/db-root` | device | reserved: authenticated zen-db roots ride in device checkpoints (zendb.md §14, formats.md §14) |
 | `zen/v1/sig/fs-header` | admin identity | signed fs header (formats.md §12.1); a trust root, with an SLH-DSA half (formats.md §7.3) |
 | `zen/v1/sig/git-ssh-key` | user identity | a member's SSH key in the relayed git service's `ssh_keys` table (git.md §8.2) |

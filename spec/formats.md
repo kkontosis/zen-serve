@@ -165,7 +165,7 @@ off  len   field
 * **Device slots** wrap only to a device key verified by certificate and out-of-band fingerprint (G1). `recipient_fp` lets a device find its own slot. The slot is encapsulated to both of the device's KEM keys (§7.6): X-Wing's ciphertext is in the slot, and FrodoKEM's, 15,792 bytes, is the slot's **extra**, stored beside the header and named by `frodo_ct_fp = FP(frodo_ct)` (§12.2). The extra is needed to open the slot; `frodo_ct_fp` is in the AAD, so a substituted extra fails its fingerprint, and the combined secret hashes it in too.
 * **WebAuthn PRF slots** open with a passkey (auth.md §7.7). `credential_id` is the passkey's id in the server's credential store, `BLAKE3.derive_key("zen/v1/passkey-id", WebAuthn credential id)` (auth.md §4.1), which is also the `device_fp` of its sessions; it lets a client find the slot of a passkey. `prf_salt` is 32 random bytes chosen for the slot, passed to the authenticator as the PRF input (`extensions.prf.eval.first`, or per credential in `evalByCredential`); the secret is the 32-byte result (`prf.results.first`). WebAuthn already domain-separates the PRF input (the browser hashes it with the context `"WebAuthn PRF"`), and the result is specific to the credential and the salt, so the slot needs no label of its own. The server never sees the PRF result: it is a client extension output, not part of the signed authenticator data. A passkey whose authenticator doesn't support PRF can't have a slot; its user keeps another one.
 * **OPAQUE export-key slots** open with the password of an OPAQUE credential (sign-in method 3, auth.md §8.6). `credential_id` is the credential's id in the server's credential store, which is also the `device_fp` of its sessions; it lets a client find the slot of the credential it signed in with. `export_key` is the 64-byte export key that OPAQUE gives the client at registration and at every sign-in with that credential (RFC 9807 §6, `export_key`); the server never sees it. A new registration, which a password change is, gives a new export key even for the same password, so the client re-wraps the slot then. The slot's secret is a derivation of its own, so the export key can serve other uses.
-* The **recovery key** is 32 random bytes. Its human-readable encoding (word list or grouped base32) is defined by the client UI spec in a later milestone.
+* The **recovery key** of a type-2 slot is 32 random bytes, made by an admin for one fs. A member's own **account recovery key** (§7.7) is a different thing: it opens the fs through a device slot (type 3) of the recovery device it derives, so rotations keep it.
 
 Keyslots are stored in the fs header (§12).
 
@@ -280,6 +280,33 @@ secret       = KDF("zen/v1/kem-combine", ss_x, ss_f ‖ FP(ct_x) ‖ FP(ct_f) �
 
 Vectors: `test-vectors/keyslots.json` (the type-3 slot and its extra), `test-vectors/svc.json` (the inbox).
 
+### 7.7 Account recovery keys (sign-in method 8, auth.md §16)
+
+A member's **recovery key** `R` is 32 random bytes, written down once as a code. It derives a **recovery device**, a device with no hardware of its own, and a key sealing the member's identity seed:
+
+```
+device secret   = KDF("zen/v1/recovery-device", R, "")       a device secret (§7.1)
+seal key        = KDF("zen/v1/recovery-seal",   R, "")
+sealed identity = nonce[24] ‖ XChaCha20-Poly1305(seal key, seed[32])          72 B
+  AAD           = "zen/v1/aad/recovery-identity" ‖ 0x00 ‖ user_fp[32] ‖ device_fp[32]
+```
+
+* **The recovery device** is an ordinary device of the member: its user certifies it (§7.4), and it is registered in the device registry (api.md §15.2). It signs in with method 8 and opens the fs through its device slots (§6, type 3), which rotations keep like those of any device of a remaining member (auth.md §14). Its fingerprint `device_fp` is the credential id.
+* **The sealed identity** holds the member's identity seed (§7.1), so a member who lost every device gets back the identity that certifies devices and signs as them. `user_fp` is the member's user fingerprint, and `device_fp` the recovery device's, so a sealed identity opens only for the account and the key it was made for. After opening, the client checks that the identity the seed derives has the fingerprint `user_fp`, and refuses the seed otherwise. The server stores the sealed identity and never sees `R` or the seed.
+* The derivations are one-way, so the device secret, the seal key and the seed reveal nothing of each other or of `R`.
+
+**The code.** `R` is shown as text:
+
+```
+check = BLAKE3.derive_key("zen/v1/recovery-code", R)[0..3]
+code  = Crockford base32 of R ‖ check (35 B, 280 bits, 56 characters), in 14 groups of 4 joined by "-"
+```
+
+* The alphabet is `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, most significant bit first, with no padding (280 is a multiple of 5). The vectors have complete codes.
+* **Reading a code**, a reader drops `-` and whitespace, upper-cases letters, and reads `I` and `L` as `1` and `O` as `0`. It refuses any other character, a length other than 56, and a check that doesn't match, all as `bad_code`. A mistyped code passes the check with probability 2^-24, and then signs in as no one (auth.md §16).
+
+Vectors: `test-vectors/recovery.json`.
+
 ## 8. Not yet specified
 
 These later-milestone formats are out of scope here:
@@ -348,6 +375,8 @@ msg     = lp(challenge) ‖ lp(origin)
 `origin` is the UTF-8 `scheme://host[:port]` of the server, as the client sees it.
 
 A password-derived key (§7.5) signs the same `msg` with purpose `zen/v1/sig/password-session`.
+
+A recovery device (§7.7) signs it with purpose `zen/v1/sig/recovery-session`. Neither verifies as the other, nor as a device signature.
 
 ## 11. Filesystem objects (spec/fs.md)
 

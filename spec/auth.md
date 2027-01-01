@@ -17,6 +17,7 @@ The signed ACL stays the **source of truth for membership, grants and admins**. 
 | 5 | `mtls` | TLS client certificates (native TLS or a trusted proxy) | `mtls` | on, dormant until configured | no (TLS) | §10 |
 | 6 | `password_key` | Password-derived signing key: the password never leaves the client | `password_keys` | on | yes | §11 |
 | 7 | `share_link` | Share links: a bearer secret in a link's fragment, reading one share's content only | `share_links` | off | no | §15 |
+| 8 | `recovery_key` | Account recovery keys: a code written down once, deriving a device that signs in and opens the fs | `recovery_keys` | on | yes | §16 |
 
 * The id is stored in session records and credentials; the name is used on the wire.
 * **Method 6 is the primary method**: `/v1/info` names it as `auth.default` whenever it is on.
@@ -33,12 +34,14 @@ api_tokens    = false   # method 4
 mtls          = true    # method 5
 password_keys = true    # method 6
 share_links   = false   # method 7
+recovery_keys = true    # method 8
 # Origin policy (§5): origin_pinning, origin_pinning_always, acl_origins.
 # Method 2 (§7): passkey_rp_id, passkey_require_uv.
 # Method 3 (§8): uses the password_* settings of method 6.
 # Method 5 (§10): mtls_trusted_proxies, mtls_proxy_header; native TLS is [tls].
 # Method 6 (§11): password_m_cost_kib, password_t_cost, password_p_cost,
 #                 password_max_failures, password_lockout_secs.
+# Method 8 (§16): uses password_max_failures and password_lockout_secs.
 ```
 
 `/v1/info` (api.md §2) carries:
@@ -51,7 +54,7 @@ auth: { methods: [text],               // offered methods, in id order (a dorman
         password_params?: {…} }        // method 6 registration parameters (§11.2)
 ```
 
-`default` is the first offered method in the order `password_key`, `passkey`, `device_key`, `opaque`, `mtls`. API tokens are for services and share links for outsiders; neither is ever the default. Older servers send no `auth`; clients then assume `["device_key"]`.
+`default` is the first offered method in the order `password_key`, `passkey`, `device_key`, `opaque`, `mtls`. API tokens are for services, share links for outsiders and recovery keys for a member who lost every device; none is ever the default. Older servers send no `auth`; clients then assume `["device_key"]`.
 
 **A method that is off:**
 * Its endpoints refuse with 403 `method_disabled`.
@@ -74,6 +77,7 @@ A session records the user, the **method** and a **32-byte credential id**:
 | `password_key` | the id of the user's password credential (§11) |
 | `api_token` | the token's id (§9) |
 | `mtls` | the SHA-256 of the certificate's public key (§10.3) |
+| `recovery_key` | the recovery device's fingerprint (§16) |
 
 The rest of the server treats the credential id as **"the device"**: fencing-token holders (api.md §8.2), the device of idempotency records (api.md §6), the device in the filesystem op chain (formats.md §11.5), and the ephemeral rate limit and `sender` (api.md §9). The id is stable for as long as the credential exists, so all sessions of one password credential act as one device. A client that needs distinct devices, for example to hold separate leases from two machines, uses device keys.
 
@@ -97,7 +101,8 @@ cred record (CBOR) = { method: u8, created_unix: u64,
                        label?: text,
                        name_hash?: bytes(32),       // methods with a login name (6 and 3)
                        salt?: bytes(32), params?: {m_cost_kib, t_cost, p_cost},
-                       identity?: bytes,            // method 6: the public identity
+                       identity?: bytes,            // method 6: the public identity; method 8: the recovery device's
+                       sealed_identity?: bytes(72), // method 8: the member's identity seed, sealed (formats.md §7.7)
                        issued_by?: bytes(32),       // API tokens: the issuing admin; method 5: the admin who bound it
                        webauthn_id?: bytes,         // method 2: the WebAuthn credential id
                        cose_key?: bytes,            // method 2: the COSE public key
@@ -130,6 +135,7 @@ Fields a server doesn't know are ignored, so a method can add its own without br
 | `api_token` | `BLAKE3.derive_key("zen-serve 2026 api token", secret)` (§9) |
 | `mtls` | `SHA-256(SubjectPublicKeyInfo)` of the certificate, DER (§10.3): the owner index finds the user from the certificate a connection presents |
 | `share_link` | `BLAKE3.derive_key("zen-serve 2026 share link", T)`, T the link's token (§15) |
+| `recovery_key` | the recovery device's fingerprint `device_fp` (formats.md §7.7): the owner index finds the user from the device a sign-in names |
 
 Device keys are not in the store: their id is the device fingerprint, and the ACL holds them.
 
@@ -629,6 +635,7 @@ Signing in never gives the server a key to the data. Which methods can also **un
 | 5 `mtls` | yes | no: the certificate's private key stays in the TLS stack (the browser, the OS key store, a smart card, or the proxy), which can sign handshakes but derives no secret a keyslot could use |
 | 6 `password_key` | yes | yes: the client holds the password, so it can also open or create a passphrase keyslot (formats.md §6, type 1) |
 | 7 `share_link` | one share's content only | no: the link carries the share key and file keys of what it shares, never fs keys |
+| 8 `recovery_key` | yes | yes: the recovery device's slots (formats.md §6, type 3) open with the device secret the code derives (§16) |
 
 For method 6 the sign-in key and a passphrase keyslot are independent derivations, with separate salts and labels: neither reveals the other. Using the same password for both is the user's choice. The server already holds an offline-guessable verifier for each (§11.4).
 
@@ -660,9 +667,9 @@ Removing a member is one client flow, run by an admin (`removeMember` in `@zen/c
 
    The server refuses a document without an admin (§9.3), so the last admin can't be removed. On acceptance it deletes the member's credentials and ends their sessions (§4). Their device keys no longer sign in, since no member's identity verifies their certificates. This step comes before the rotations, so the member is cut off at once.
 4. **One rotation per fs** (formats.md §12). Every old slot is sorted into one of three sets:
-   * **Kept:** a device slot whose device belongs to a remaining member, either by a certificate in that member's ACL entry or by a registry entry (api.md §15.2) whose certificate verifies against that member's identity in the new head. It is made again for the new epoch, wrapped to the device's two KEMs (formats.md §7.6).
+   * **Kept:** a device slot whose device belongs to a remaining member, either by a certificate in that member's ACL entry or by a registry entry (api.md §15.2) whose certificate verifies against that member's identity in the new head. It is made again for the new epoch, wrapped to the device's two KEMs (formats.md §7.6). A member's recovery device (§16) is a registered device, so its slots are kept too.
    * **Dropped:** the member's device slots, slots of the member's credentials, and device slots of devices no remaining member vouches for.
-   * **Lost:** every other slot: passphrase, recovery, and other members' PRF and OPAQUE slots. Only their holders can make them again, and a passphrase or a recovery key may be known to the member being removed.
+   * **Lost:** every other slot: passphrase, fs recovery (type 2), and other members' PRF and OPAQUE slots. Only their holders can make them again, and a passphrase or a recovery key may be known to the member being removed.
 
    The extra slots are added, and the header is written by compare-and-set as any header change (signed if it was signed, so the session needs the admin's identity).
 5. **The report:**
@@ -720,3 +727,54 @@ A live folder is a separate fs, shared with its members. A live link whose manif
 * **Live links trust the server's order.** Chunks are bound to the file key, the fs and the chunk id (formats.md §11.4), so a live recipient never takes forged bytes for the file's. But it can't open the current manifest, so a server can serve an older version, or the current one's chunks reordered or cut short, and the recipient can't tell. Use a snapshot when that matters.
 * **What the sharer can't take back.** Revoking ends the link on the server, but someone who already read the share keeps what they read. Someone who kept a file key can open that file's later versions while they keep the same key, if they ever get the chunks. `rekey_after_rotate = eager` with a rotation (§14) ends that too.
 
+## 16. Method 8: recovery keys
+
+A member who loses every device and forgets their password can still get back in alone, with no admin: they sign in with a **recovery key** written down earlier, open the fs with it, and get their member identity back, so they can enroll new devices. **On by default** (`[auth] recovery_keys = true`), but never the default method: a member sets up a key only if they want one.
+
+The key `R` is 32 random bytes, shown once as a 56-character code (formats.md §7.7). It derives a **recovery device**, a device with no hardware of its own, and a key that seals the member's identity seed. The server holds the device's public identity, its certificate in the device registry, and the sealed seed. It never sees `R`, the device secret or the seed.
+
+### 16.1 Setting up
+
+1. With an interactive session, the client makes `R`, derives the recovery device, certifies it with the member's identity (formats.md §7.4), and seals the identity seed (formats.md §7.7).
+2. `POST /v1/auth/recovery/set {cert, sealed}` (api.md §3.17). In one transaction the server:
+   * checks that `cert` verifies against the caller's member identity in the head ACL
+   * registers the device in the device registry (api.md §15.2), under the 64-device limit
+   * stores the credential: method 8, the id `device_fp`, the device's public identity and the sealed seed
+   * deletes the user's earlier recovery credential, if any, and ends its sessions
+3. The client publishes the device's FrodoKEM key (api.md §15.2) and adds a device slot for it (formats.md §6, type 3) to each fs it should open: an admin adds the slot itself; a member's slot is added by an admin (`TD-FS-HEADER-SELF-SLOT`).
+4. The user writes the code down. It is shown only once.
+
+Each user has at most one recovery credential. Setting up again **replaces** the key: the old credential is deleted, so the old code no longer signs in. The old device stays in the registry, and its slots stay in the headers, until an admin removes them or the member leaves: anyone who holds the old code can still open an fs through those slots if they get its ciphertext. The client reports the old device's fingerprint so an admin can remove them.
+
+### 16.2 Recovering
+
+1. The user types the code. The client reads it (formats.md §7.7), refusing a mistyped one as `bad_code`, and derives the recovery device.
+2. It gets a challenge (api.md §3.1) and signs the session message with the recovery device's signing key and purpose `zen/v1/sig/recovery-session` (formats.md §10).
+3. `POST /v1/auth/recovery/session {device, challenge, origin, sig}` (api.md §3.18). The server checks the challenge and the origin policy (§5), then finds the credential by `device` and its user, checks the signature against the stored identity and that the user is a member. It answers every credential failure (unknown device, wrong signature, not a member) with the same 401, and otherwise issues an ordinary interactive session, plus the sealed seed.
+4. The client opens the sealed seed with the key the code derives, checks that it derives the member's identity (`user_fp`), and holds the identity for the session.
+5. It opens each fs through the recovery device's slot, with the device secret.
+
+The session's `device_fp` is the recovery device's fingerprint, and `method` is `recovery_key`. It is interactive: it can enroll devices, register credentials, set a password or a new recovery key. A member who has recovered should enroll a new device or password, and set up a new key if the old code may have been seen.
+
+**Restoring the identity in another session.** `POST /v1/auth/recovery/identity {}` (api.md §3.19) returns the sealed seed to any interactive session of its user, so a member signed in with a password can get their identity back with the code, without signing in with it.
+
+### 16.3 Failed-attempt limiter
+
+A recovery sign-in names no account, only a device fingerprint, so the limiter counts failed method-8 sign-ins per **client address** (a hash of the peer's IP address), in memory, with method 6's settings (§11.3): after `password_max_failures` failures, every method-8 attempt from that address gets 429 `quota` until `password_lockout_secs` after the last failure. A success clears the address's count. Challenge and origin failures don't count. Method 6's and method 3's counts are separate.
+* The limit applies **per node**, and a restart clears it (`TD-AUTH-LIMITER-CLUSTER`).
+* Behind a reverse proxy every client has the proxy's address, so one client's failures lock every client out of method 8 for a while.
+* A guess is a 256-bit key, so the limiter isn't what keeps a key safe: it keeps a failed-sign-in loop from loading the server.
+
+### 16.4 Leaving and removal
+
+* **Leaving the ACL** deletes the recovery credential with the member's other credentials (§4). The recovery device's certificate no longer verifies against a member, so its slots are **dropped** at the next rotation (§14).
+* **Removing the credential** (api.md §3.9) ends its sessions. The device stays in the registry, and its slots in the headers, as on replacement (§16.1).
+* A rotation after another member's removal **keeps** the recovery device's slots: it is a registered device of a remaining member (§14).
+
+### 16.5 Threat notes
+
+* **The code is the account.** Whoever has it signs in as the member, opens every fs the recovery device has a slot in, and gets the member identity, which can certify devices and, for an admin, sign ACLs. Keep it offline, like a password manager's emergency kit. A code that may have been seen should be replaced at once, and the old device's slots removed (§16.1).
+* **Guessing** is not possible: `R` has 256 bits.
+* **The server** holds the device's public identity and the sealed seed. Without `R` it can't open the seed, sign as the device or open its slots. It can refuse a sign-in or serve a stale or wrong sealed seed; the client checks the seed against `user_fp`, and a wrong one is refused.
+* **Relay.** The signature binds the origin (§5), like a device signature.
+* **Enumeration.** A device fingerprint is a hash of a public key the server never publishes to non-members, and every failure gets the same 401.
