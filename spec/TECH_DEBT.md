@@ -540,7 +540,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-SW-IDENTITY
 
-* **Status:** open.
+* **Status:** open, narrowed by 11.0.4a: a member can now get their identity back from a recovery key (`session.restoreIdentity(code)`, or `signInRecovery`, auth.md §16), which option 1 needed as its recovery path. Option 1 with an app button is step 11.0.4b.
 * **Context:** enrolling the content origin's worker (spec/sw.md §8) certifies its device key with the member's signing identity, and adds it to the ACL with an admin's. The app side, `enrollViewer` (`@zen/sw`), takes both from its caller. A browser app signed in with a password or a passkey holds neither: `signInPassword` makes a session, not an identity, and the example apps keep none. So in milestone 9 only a caller that already holds the identity seed can enroll a viewer (the tests do), and no example app has an "enable viewing" button.
 * **Options:**
   1. **An identity in the app origin's vault:** the app keeps the member's identity seed in its own sealed store (the device layer), unlocked by the device key, as a worker does with its device. Simple, but a script running on the app origin can then sign as the member.
