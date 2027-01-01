@@ -4,6 +4,7 @@ import type {
   DeviceInfo,
   DeviceSecret,
   OriginState,
+  RecoveryKey,
   SigningIdentity,
   TokenScope,
   Session as WireSession,
@@ -14,7 +15,7 @@ import type { Client, DeviceCredentials } from './client.js';
 import { TreeClock } from './clock.js';
 import { newDevice } from './devices.js';
 import { ZenError } from './errors.js';
-import { Fs } from './fs.js';
+import { Fs, type UnlockedFs } from './fs.js';
 import type { CredentialVault } from './local/vault.js';
 import { type RemoveMemberOptions, type RemoveMemberReport, removeMember } from './members.js';
 import { type Authenticator, passkeyCreate } from './passkey.js';
@@ -29,6 +30,22 @@ export interface UnlockMaterial {
   opaqueExportKey?: Uint8Array;
   /** A passkey's PRF output, with its credential-store id (type-4 slot). */
   prf?: { credentialId: Uint8Array; output: Uint8Array };
+  /** A recovery sign-in's recovery device (its type-3 slots, auth.md §16). */
+  device?: DeviceSecret;
+}
+
+/** What `setupRecovery` made. */
+export interface RecoverySetup {
+  /** The code, to show the user once (formats.md §7.7). */
+  code: string;
+  /** The recovery device's fingerprint: the credential id. */
+  fp: Uint8Array;
+  /** Its encoded public key, for an admin's `addDevice` on the fs it should open. */
+  devicePublic: Uint8Array;
+  /** The previous recovery credential, now deleted; its device's slots stay until removed. */
+  replaced?: Uint8Array;
+  /** The fs a device slot was added to. */
+  slots: number[];
 }
 
 /** Argon2id parameters. */
@@ -241,6 +258,72 @@ export class Session {
     return r.devices;
   }
 
+  // ---------------------------------------------------------------- recovery
+
+  /**
+   * Set up or replace the caller's recovery key (method 8, auth.md §16.1):
+   * certify its recovery device with `identity` (default `useIdentity`'s),
+   * seal the identity's seed, register both, publish the device's FrodoKEM
+   * key, and add a device slot to each unlocked fs in `opts.fs` (an
+   * admin's; for a member, an admin adds `devicePublic` later). Returns the
+   * code, to show once.
+   */
+  async setupRecovery(
+    opts: { identity?: SigningIdentity; fs?: UnlockedFs[] } = {},
+  ): Promise<RecoverySetup> {
+    const identity = opts.identity ?? this.userIdentity;
+    if (!identity) throw new ZenError(0, 'signer_needed', 'a recovery key needs the user identity');
+    const key = zw.RecoveryKey.generate();
+    const device = key.device();
+    try {
+      const devicePublic = device.devicePublic;
+      const cert = identity.issueDeviceCert(devicePublic, BigInt(Math.floor(Date.now() / 1000)));
+      const r = await this.call(
+        '/v1/auth/recovery/set',
+        zw.encodeRecoverySet,
+        zw.decodeRecoverySetResult,
+        { cert, sealed: key.sealIdentity(identity) },
+      );
+      await this.publishDeviceKem(device);
+      const slots: number[] = [];
+      for (const u of opts.fs ?? []) {
+        await u.addDevice(devicePublic, device.frodoPublic);
+        slots.push(u.fs.id);
+      }
+      return {
+        code: key.code,
+        fp: r.id,
+        devicePublic,
+        ...(r.replaced ? { replaced: r.replaced } : {}),
+        slots,
+      };
+    } finally {
+      device.free();
+      key.free();
+    }
+  }
+
+  /**
+   * The member identity, from the recovery code and the sealed seed the
+   * server keeps (auth.md §16.2), in a session of any interactive method.
+   * `bad_code` for a mistyped code, `decrypt` for a code that isn't the
+   * current key's. The caller frees it.
+   */
+  async restoreIdentity(code: string): Promise<SigningIdentity> {
+    const key = readCode(code);
+    try {
+      const r = await this.call(
+        '/v1/auth/recovery/identity',
+        zw.encodeEmpty,
+        zw.decodeRecoveryIdentity,
+        {},
+      );
+      return openSealed(key, r.sealed, this.userFp!);
+    } finally {
+      key.free();
+    }
+  }
+
   // ---------------------------------------------------------------- members
 
   /**
@@ -446,5 +529,27 @@ export class Session {
   /** Storage health (admins, §11). */
   async status() {
     return this.call('/v1/admin/status', zw.encodeEmpty, zw.decodeClusterStatus, {});
+  }
+}
+
+/** Read a recovery code; `bad_code` for a mistyped one (formats.md §7.7). */
+export function readCode(code: string): RecoveryKey {
+  try {
+    return zw.RecoveryKey.fromCode(code);
+  } catch {
+    throw new ZenError(0, 'bad_code', 'not a recovery code, or a mistyped one');
+  }
+}
+
+/** Open a sealed identity seed of the member `userFp`; `decrypt` otherwise. */
+export function openSealed(
+  key: RecoveryKey,
+  sealed: Uint8Array,
+  userFp: Uint8Array,
+): SigningIdentity {
+  try {
+    return key.openIdentity(sealed, userFp);
+  } catch {
+    throw new ZenError(0, 'decrypt', "the code doesn't open this account's sealed identity");
   }
 }

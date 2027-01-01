@@ -93,7 +93,7 @@ export {
   type GetRequest,
   type GetResult,
 } from './passkey.js';
-export { type Argon2, Session, type UnlockMaterial } from './session.js';
+export { type Argon2, type RecoverySetup, Session, type UnlockMaterial } from './session.js';
 export {
   MAX_LIVE_FILES,
   MAX_SHARE_PARTS,

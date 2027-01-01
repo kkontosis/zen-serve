@@ -123,6 +123,12 @@ impl RecoveryKey {
         &self.device
     }
 
+    /// A new handle on the recovery device, for a caller that keeps it
+    /// apart from the key (a session's unlock material).
+    pub fn new_device(&self) -> DeviceSecret {
+        DeviceSecret::from_seed(&kdf(labels::RECOVERY_DEVICE, &self.r, &[]))
+    }
+
     /// The recovery device's fingerprint: the credential id.
     pub fn device_fp(&self) -> [u8; 32] {
         *self
