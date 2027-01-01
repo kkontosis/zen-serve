@@ -203,8 +203,8 @@ pub async fn set(
     Ok(Cbor(CredentialId { id: id.to_vec() }))
 }
 
-/// Failed sign-ins per method and login name, in this node's memory
-/// (auth.md §11.3, §8.5). Each method counts a name on its own, with the
+/// Failed sign-ins per method and login name (for method 8, per client
+/// address), in this node's memory (auth.md §11.3, §8.5, §16.3). Each method counts a name on its own, with the
 /// full cap: after `max` failures of one method, the name is locked for
 /// that method for `lockout` from the last one; a success with that
 /// method clears its count.
@@ -239,7 +239,7 @@ impl Limiter {
         let m = self.by_name.lock().expect("limiter lock");
         match m.get(&(method, *name)) {
             Some(f) if f.n >= self.max && f.last.elapsed() < self.lockout => Err(quota(format!(
-                "too many failed sign-ins for this login name; retry in {} s",
+                "too many failed sign-ins; retry in {} s",
                 (self.lockout - f.last.elapsed()).as_secs() + 1
             ))),
             _ => Ok(()),

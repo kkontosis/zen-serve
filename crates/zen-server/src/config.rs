@@ -1142,7 +1142,8 @@ mod tests {
                 AuthMethod::DeviceKey,
                 AuthMethod::Passkey,
                 AuthMethod::Mtls,
-                AuthMethod::PasswordKey
+                AuthMethod::PasswordKey,
+                AuthMethod::RecoveryKey
             ]
         );
     }

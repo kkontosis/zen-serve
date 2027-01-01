@@ -50,8 +50,8 @@ pub struct CredRecord {
     /// Argon2id parameters (`password_key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<zen_proto::Argon2Params>,
-    /// Public identity, formats.md §7.2 (`password_key`). Never sent to
-    /// clients.
+    /// Public identity, formats.md §7.2 (`password_key`; the recovery
+    /// device's for `recovery_key`). Never sent to clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<ByteBuf>,
     /// The admin who issued it (API tokens) or bound it to another member
@@ -92,6 +92,10 @@ pub struct CredRecord {
     /// A share link's share (spec/auth.md §15).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<ShareRec>,
+    /// The member's sealed identity seed (`recovery_key`, formats.md §7.7).
+    /// Sent only to its owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_identity: Option<ByteBuf>,
 }
 
 /// A share link's record (spec/auth.md §4, §15).

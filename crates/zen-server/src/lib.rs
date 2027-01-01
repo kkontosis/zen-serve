@@ -31,6 +31,7 @@ pub mod origin;
 pub mod passkey;
 pub mod password;
 pub mod quota;
+pub mod recovery;
 pub mod scope;
 pub mod share;
 pub mod state;
@@ -223,6 +224,18 @@ pub fn router(st: Shared) -> Router {
         .route(
             "/v1/auth/password/set",
             post(password::set).layer(auth_limit),
+        )
+        .route(
+            "/v1/auth/recovery/set",
+            post(recovery::set).layer(auth_limit),
+        )
+        .route(
+            "/v1/auth/recovery/session",
+            post(recovery::session).layer(auth_limit),
+        )
+        .route(
+            "/v1/auth/recovery/identity",
+            post(recovery::identity).layer(auth_limit),
         )
         .route(
             "/v1/auth/passkey/register/begin",

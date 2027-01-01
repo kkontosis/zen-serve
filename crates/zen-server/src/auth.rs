@@ -34,6 +34,7 @@ pub const IMPLEMENTED: &[AuthMethod] = &[
     AuthMethod::Mtls,
     AuthMethod::PasswordKey,
     AuthMethod::ShareLink,
+    AuthMethod::RecoveryKey,
 ];
 
 /// The order in which a client offers sign-in methods: the first one that
