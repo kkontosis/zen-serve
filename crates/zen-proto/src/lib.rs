@@ -245,11 +245,13 @@ pub enum AuthMethod {
     PasswordKey = 6,
     /// 7: share links, reading one share's content (spec/auth.md §15).
     ShareLink = 7,
+    /// 8: account recovery keys (spec/auth.md §16).
+    RecoveryKey = 8,
 }
 
 impl AuthMethod {
     /// Every method, by id.
-    pub const ALL: [AuthMethod; 7] = [
+    pub const ALL: [AuthMethod; 8] = [
         AuthMethod::DeviceKey,
         AuthMethod::Passkey,
         AuthMethod::Opaque,
@@ -257,6 +259,7 @@ impl AuthMethod {
         AuthMethod::Mtls,
         AuthMethod::PasswordKey,
         AuthMethod::ShareLink,
+        AuthMethod::RecoveryKey,
     ];
 
     /// The method's id.
@@ -279,6 +282,7 @@ impl AuthMethod {
             AuthMethod::Mtls => "mtls",
             AuthMethod::PasswordKey => "password_key",
             AuthMethod::ShareLink => "share_link",
+            AuthMethod::RecoveryKey => "recovery_key",
         }
     }
 
@@ -433,6 +437,11 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub device_kem: Option<bool>,
+    /// Recovery sign-in: the member's sealed identity seed (spec/api.md
+    /// §3.18, formats.md §7.7).
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(optional, type = "Uint8Array"))]
+    pub sealed_identity: Option<Vec<u8>>,
 }
 
 /// Max length of a normalized login name.
@@ -612,6 +621,85 @@ pub struct PasswordSet {
     #[serde(with = "serde_bytes")]
     #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
     pub identity: Vec<u8>,
+}
+
+/// `POST /v1/auth/recovery/set` request: set up or replace the caller's
+/// recovery key (spec/api.md §3.17).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RecoverySet {
+    /// The recovery device's certificate, issued by the caller.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub cert: Vec<u8>,
+    /// The member's identity seed, sealed (72 bytes, formats.md §7.7).
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub sealed: Vec<u8>,
+}
+
+/// `POST /v1/auth/recovery/set` response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RecoverySetResult {
+    /// The credential id: the recovery device's fingerprint.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub id: Vec<u8>,
+    /// The previous recovery credential's id, now deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(optional, type = "Uint8Array"))]
+    pub replaced: Option<Vec<u8>>,
+}
+
+/// `POST /v1/auth/recovery/session` request (spec/api.md §3.18).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RecoverySessionRequest {
+    /// The recovery device's fingerprint.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub device: Vec<u8>,
+    /// The challenge.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub challenge: Vec<u8>,
+    /// The server origin as the client sees it.
+    pub origin: String,
+    /// The recovery device's signature, purpose `zen/v1/sig/recovery-session`.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub sig: Vec<u8>,
+}
+
+/// `POST /v1/auth/recovery/identity` response (spec/api.md §3.19).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RecoveryIdentity {
+    /// The recovery device's fingerprint.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub device: Vec<u8>,
+    /// The sealed identity seed (72 bytes).
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub sealed: Vec<u8>,
 }
 
 /// `POST /v1/auth/passkey/register/begin` response: the options of
@@ -4215,7 +4303,7 @@ mod tests {
             assert_eq!(AuthMethod::from_name(m.name()), Some(m));
         }
         assert_eq!(AuthMethod::from_id(0), None);
-        assert_eq!(AuthMethod::from_id(8), None);
+        assert_eq!(AuthMethod::from_id(9), None);
     }
 
     #[test]

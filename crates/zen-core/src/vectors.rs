@@ -43,6 +43,7 @@ pub fn generate() -> Result<Vec<(&'static str, Value)>> {
         ("integrity.json", integrity_vectors()?),
         ("blk.json", blk_vectors()?),
         ("share.json", share_vectors()?),
+        ("recovery.json", recovery_vectors()?),
     ])
 }
 
@@ -1106,5 +1107,34 @@ fn share_vectors() -> Result<Value> {
         "fs": 7,
         "n": n,
         "parts": out,
+    }))
+}
+
+fn recovery_vectors() -> Result<Value> {
+    use crate::recovery::RecoveryKey;
+    let r = [0xA5; 32];
+    let k = RecoveryKey::from_bytes(&r);
+    let seed = [0x42; 32];
+    let user = SigningIdentity::from_seed(&seed);
+    let user_fp = user.public().fingerprint();
+    let sealed = k.seal_identity(&user, &mut DetRng::new("recovery"))?;
+    let challenge = [0x07; 32];
+    let origin = "https://zen.example";
+    Ok(json!({
+        "description": "An account recovery key (formats.md §7.7): R, its code, the recovery device (secret, public key, fingerprint) and the member identity seed sealed for user_fp; the nonce comes from DetRng(rng_seed). session_sig signs lp(challenge) || lp(origin) with purpose zen/v1/sig/recovery-session (deterministic: Ed25519 and ML-DSA-65 as in signatures.json).",
+        "r": h(&r),
+        "code": k.code(),
+        "check": h(&blake3::derive_key(labels::RECOVERY_CODE, &r)[..3]),
+        "device_secret": h(&*kdf(labels::RECOVERY_DEVICE, &r, &[])),
+        "device_public": h(&k.device().public().encode()),
+        "device_fp": h(&k.device_fp()),
+        "seal_key": h(&*kdf(labels::RECOVERY_SEAL, &r, &[])),
+        "identity_seed": h(&seed),
+        "user_fp": h(&user_fp),
+        "rng_seed": "recovery",
+        "sealed": h(&sealed),
+        "challenge": h(&challenge),
+        "origin": origin,
+        "session_sig": h(&k.sign_session(&challenge, origin)?),
     }))
 }

@@ -42,6 +42,10 @@ wire_fns! {
     zen_proto::ApiToken => "ApiToken", encode_api_token, decode_api_token, "encodeApiToken", "decodeApiToken";
     zen_proto::ShareCreate => "ShareCreate", encode_share_create, decode_share_create, "encodeShareCreate", "decodeShareCreate";
     zen_proto::ShareCreated => "ShareCreated", encode_share_created, decode_share_created, "encodeShareCreated", "decodeShareCreated";
+    zen_proto::RecoverySet => "RecoverySet", encode_recovery_set, decode_recovery_set, "encodeRecoverySet", "decodeRecoverySet";
+    zen_proto::RecoverySetResult => "RecoverySetResult", encode_recovery_set_result, decode_recovery_set_result, "encodeRecoverySetResult", "decodeRecoverySetResult";
+    zen_proto::RecoverySessionRequest => "RecoverySessionRequest", encode_recovery_session_request, decode_recovery_session_request, "encodeRecoverySessionRequest", "decodeRecoverySessionRequest";
+    zen_proto::RecoveryIdentity => "RecoveryIdentity", encode_recovery_identity, decode_recovery_identity, "encodeRecoveryIdentity", "decodeRecoveryIdentity";
     zen_proto::ShareGet => "ShareGet", encode_share_get, decode_share_get, "encodeShareGet", "decodeShareGet";
     zen_proto::Share => "Share", encode_share, decode_share, "encodeShare", "decodeShare";
     zen_proto::AclPut => "AclPut", encode_acl_put, decode_acl_put, "encodeAclPut", "decodeAclPut";

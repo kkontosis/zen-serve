@@ -66,6 +66,11 @@ pub const SVC_INBOX: &str = "zen/v1/svc-inbox";
 pub const SHARE_TOKEN: &str = "zen/v1/share-token";
 /// KDF: a share link's key K, sealing its parts, from its secret S.
 pub const SHARE_KEY: &str = "zen/v1/share-key";
+/// KDF: a recovery device's device secret, from an account recovery key R
+/// (spec/formats.md §7.7).
+pub const RECOVERY_DEVICE: &str = "zen/v1/recovery-device";
+/// KDF: the key sealing a member's identity seed, from a recovery key R.
+pub const RECOVERY_SEAL: &str = "zen/v1/recovery-seal";
 /// Hash: fingerprint of public key material.
 pub const FINGERPRINT: &str = "zen/v1/fingerprint";
 /// Hash: chain hash of a signed ACL document.
@@ -102,6 +107,8 @@ pub const BLK_LEAF: &str = "zen/v1/blk-leaf";
 pub const BLK_NODE: &str = "zen/v1/blk-node";
 /// Hash: `RH` of a volume's root record (spec/blk.md §3).
 pub const BLK_ROOT: &str = "zen/v1/blk-root";
+/// Hash: the 3-byte check of a recovery key's code (spec/formats.md §7.7).
+pub const RECOVERY_CODE: &str = "zen/v1/recovery-code";
 
 /// OPAQUE: prefix of the AKE context, `label ‖ 0x00 ‖ origin` (sign-in
 /// method 3).
@@ -137,6 +144,8 @@ pub const AAD_SVC_IN: &str = "zen/v1/aad/svc-in";
 pub const AAD_CHECKPOINT: &str = "zen/v1/aad/checkpoint";
 /// AAD domain: share part (kind 12).
 pub const AAD_SHARE: &str = "zen/v1/aad/share";
+/// AAD domain: a sealed identity (spec/formats.md §7.7).
+pub const AAD_RECOVERY_IDENTITY: &str = "zen/v1/aad/recovery-identity";
 
 /// Signature domain prefix, prepended to every signed message.
 pub const SIG_DOMAIN: &str = "zen/v1/sig";
@@ -158,6 +167,8 @@ pub const SIG_SESSION: &str = "zen/v1/sig/session";
 pub const SIG_TREE_CHECKPOINT: &str = "zen/v1/sig/tree-checkpoint";
 /// Signature purpose: sign-in challenge signed by a password-derived key.
 pub const SIG_PASSWORD_SESSION: &str = "zen/v1/sig/password-session";
+/// Signature purpose: a recovery device's sign-in (spec/formats.md §7.7, §10).
+pub const SIG_RECOVERY_SESSION: &str = "zen/v1/sig/recovery-session";
 /// Signature purpose: reserved (zen-db roots ride in device checkpoints).
 pub const SIG_DB_ROOT: &str = "zen/v1/sig/db-root";
 /// Signature purpose: signed fs header (spec/formats.md §12.1).
@@ -201,6 +212,8 @@ pub const ALL: &[&str] = &[
     SVC_INBOX,
     SHARE_TOKEN,
     SHARE_KEY,
+    RECOVERY_DEVICE,
+    RECOVERY_SEAL,
     FINGERPRINT,
     ACL_CHAIN,
     RANGE_HASH,
@@ -219,6 +232,7 @@ pub const ALL: &[&str] = &[
     BLK_LEAF,
     BLK_NODE,
     BLK_ROOT,
+    RECOVERY_CODE,
     OPAQUE_CONTEXT,
     AAD_KV,
     AAD_EVENT,
@@ -235,6 +249,7 @@ pub const ALL: &[&str] = &[
     AAD_SVC_IN,
     AAD_CHECKPOINT,
     AAD_SHARE,
+    AAD_RECOVERY_IDENTITY,
     SIG_DOMAIN,
     SIG_DEVICE_CERT,
     SIG_COMMIT,
@@ -245,6 +260,7 @@ pub const ALL: &[&str] = &[
     SIG_SESSION,
     SIG_TREE_CHECKPOINT,
     SIG_PASSWORD_SESSION,
+    SIG_RECOVERY_SESSION,
     SIG_DB_ROOT,
     SIG_FS_HEADER,
     SIG_GIT_SSH_KEY,
@@ -266,6 +282,7 @@ pub const SIG_PURPOSES: &[&str] = &[
     SIG_SESSION,
     SIG_TREE_CHECKPOINT,
     SIG_PASSWORD_SESSION,
+    SIG_RECOVERY_SESSION,
     SIG_DB_ROOT,
     SIG_FS_HEADER,
     SIG_GIT_SSH_KEY,

@@ -79,6 +79,9 @@ pub struct SigningIdentity {
     slh_seed: Option<Zeroizing<[u8; SLH_SEED_LEN]>>,
     slh: OnceLock<slh_dsa::SigningKey<Shake128s>>,
     public: OnceLock<PublicIdentity>,
+    /// A user identity's seed, kept so a recovery key can seal it
+    /// (spec/formats.md §7.7).
+    seed: Option<Key32>,
 }
 
 impl SigningIdentity {
@@ -87,6 +90,7 @@ impl SigningIdentity {
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         let mut id = Self::device_from_seed(seed);
         id.slh_seed = Some(crate::kem::xof::<SLH_SEED_LEN>(labels::SIG_SLH_DSA, seed));
+        id.seed = Some(Zeroizing::new(*seed));
         id
     }
 
@@ -101,6 +105,7 @@ impl SigningIdentity {
             slh_seed: None,
             slh: OnceLock::new(),
             public: OnceLock::new(),
+            seed: None,
         }
     }
 
@@ -108,6 +113,11 @@ impl SigningIdentity {
     pub fn generate(rng: &mut dyn Rng) -> Result<(Self, Key32)> {
         let seed = Zeroizing::new(rng::array::<32>(rng)?);
         Ok((Self::from_seed(&seed), seed))
+    }
+
+    /// A user identity's seed (None for a device's signing identity).
+    pub(crate) fn user_seed(&self) -> Option<&[u8; 32]> {
+        self.seed.as_deref()
     }
 
     /// Whether this is a user identity, able to sign the trust roots.

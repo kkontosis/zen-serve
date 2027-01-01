@@ -214,6 +214,8 @@ pub struct AuthConfig {
     pub password_keys: bool,
     /// Method 7: share links (auth.md §15).
     pub share_links: bool,
+    /// Method 8: account recovery keys (auth.md §16).
+    pub recovery_keys: bool,
     /// 7b: pin the first origin that signs in after the claim, and accept
     /// only pinned origins after that. In force only while
     /// `public_origins` is empty, unless `origin_pinning_always`.
@@ -263,6 +265,7 @@ impl Default for AuthConfig {
             mtls: true,
             password_keys: true,
             share_links: false,
+            recovery_keys: true,
             origin_pinning: true,
             origin_pinning_always: false,
             acl_origins: false,
@@ -310,6 +313,7 @@ impl AuthConfig {
             AuthMethod::Mtls => self.mtls,
             AuthMethod::PasswordKey => self.password_keys,
             AuthMethod::ShareLink => self.share_links,
+            AuthMethod::RecoveryKey => self.recovery_keys,
         }
     }
 }
