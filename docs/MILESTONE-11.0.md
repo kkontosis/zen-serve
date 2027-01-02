@@ -135,6 +135,7 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Mutations,** each caught: the vault not keeping the identity; its fingerprint check skipped; `enrollViewer` adding slots for a member; `approveViewer` skipping the slot, accepting any member's certificate, or skipping the device check (vitest); kanban not writing the waiting row, or ignoring the kept identity (Playwright).
   * **Changed from the plan:** `identity(userFp)` takes the member's fingerprint, so the check is the vault's and no caller can skip it (kanban's `storedIdentity` became that call). The admin check in `enrollViewer` reads the verified ACL head. The apps' tsconfig gained the `@zen/sw` path (the bundler already had it).
   * **Checks:** `cargo test --all`, workspace clippy with `-D warnings` and fmt; `npm run build:wasm` and `npm run check`; the apps', vault, recovery and sw vitest suites (194); Playwright's apps and sw projects (31, the bench skipped).
+  * **PR:** [kkontosis/zen-serve#101](https://github.com/kkontosis/zen-serve/pull/101). CI green on both runs of 0217d65 at the first attempt (push 53293678677, pull_request 53293709684). Merged as 35be409.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
