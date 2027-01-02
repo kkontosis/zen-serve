@@ -236,10 +236,11 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Pairs with TD-SW-IDENTITY's option 2 or 1, decided in the spec step.
 * **Tests:** lose every device, then recover with the key alone: sign in, open the fs, sign as the member. A wrong key is refused, at the server's rate limit.
 
-**11.0.5, log retention and server timers** (TD-LOG-RETENTION, TD-BROKER-SERVER-TIMERS), in two PRs (the user's choice): **11.0.5a** retention, **11.0.5b** timers. As planned at the start (11.0.5a's design is below):
+**11.0.5, log retention and server timers** (TD-LOG-RETENTION, TD-BROKER-SERVER-TIMERS), in three PRs (the user's choice): **11.0.5a** retention, **11.0.5b** timers, **11.0.5c** the parts retention leaves behind (TD-DB-PARTS-RETAINED, added after 11.0.5a). As planned at the start (11.0.5a's design is below):
 * **Retention:** per-topic retention by age or size. It trims only below the slowest group's cursor unless forced. A `retained_from` offset gives readers below it a clear error. The sweeper trims `log`, `lk`, `gl` and `lp` together with the quota counters. An admin can trim on demand.
 * **Timers:** `deliver_at` on appends, visible once due by the commit-version clock (DESIGN-3 §3.1). zen-db's scheduler becomes a thin wrapper over it.
 * **Tests:** lagging consumers; across nodes and a failover on FoundationDB.
+* **Parts (11.0.5c):** a trimmed event's body parts go with it, for Loro's large updates and for other zen-db messages with no `ttl`. Designed in its own step, with the user's answers first.
 
 **11.0.6, Web Push with encrypted payloads:**
 * A subscription (RFC 8030 endpoint and RFC 8291 keys) stored per member and device, watching topics.

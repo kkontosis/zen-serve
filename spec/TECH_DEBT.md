@@ -613,7 +613,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-DB-PARTS-RETAINED
 
-* **Status:** open; filed with step 11.0.5a ([docs/MILESTONE-11.0.md](../docs/MILESTONE-11.0.md)).
+* **Status:** open; filed with step 11.0.5a, scheduled as step 11.0.5c ([docs/MILESTONE-11.0.md](../docs/MILESTONE-11.0.md)).
 * **Context:** A large message body is cut into parts stored in KV (zendb.md §10.3), not in the log. Retention removes the event and leaves its parts. Parts with a `ttl` are deleted by the scheduler; Loro's large updates have none, so their parts stay for good once their events are trimmed.
 * **Why deferred:** only updates over `max_envelope_bytes` (very large pastes) have parts, and they cost storage, not correctness.
 * **What it would take:** the compaction that moves a Loro document's hold (§20.5) also deletes the parts of the updates its snapshot covers (it imported them, so it knows their `body_ref`s), or parts keyed by their event's offset so a sweep can find the trimmed ones; plus a test that trims a document with a large update and finds no parts left.
