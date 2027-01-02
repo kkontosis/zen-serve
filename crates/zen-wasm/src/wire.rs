@@ -73,6 +73,12 @@ wire_fns! {
     zen_proto::CommitResult => "CommitResult", encode_commit_result, decode_commit_result, "encodeCommitResult", "decodeCommitResult";
     zen_proto::LogAppend => "LogAppend", encode_log_append, decode_log_append, "encodeLogAppend", "decodeLogAppend";
     zen_proto::LogRead => "LogRead", encode_log_read, decode_log_read, "encodeLogRead", "decodeLogRead";
+    zen_proto::RetentionPolicy => "RetentionPolicy", encode_retention_policy, decode_retention_policy, "encodeRetentionPolicy", "decodeRetentionPolicy";
+    zen_proto::RetentionSet => "RetentionSet", encode_retention_set, decode_retention_set, "encodeRetentionSet", "decodeRetentionSet";
+    zen_proto::RetentionGet => "RetentionGet", encode_retention_get, decode_retention_get, "encodeRetentionGet", "decodeRetentionGet";
+    zen_proto::Retention => "Retention", encode_retention, decode_retention, "encodeRetention", "decodeRetention";
+    zen_proto::Trim => "Trim", encode_trim, decode_trim, "encodeTrim", "decodeTrim";
+    zen_proto::Trimmed => "Trimmed", encode_trimmed, decode_trimmed, "encodeTrimmed", "decodeTrimmed";
     zen_proto::Event => "Event", encode_event, decode_event, "encodeEvent", "decodeEvent";
     zen_proto::LogEvents => "LogEvents", encode_log_events, decode_log_events, "encodeLogEvents", "decodeLogEvents";
     zen_proto::Mode => "Mode", encode_mode, decode_mode, "encodeMode", "decodeMode";

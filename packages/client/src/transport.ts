@@ -92,7 +92,7 @@ function toError(resp: Response, body: Uint8Array): ZenError {
   const retryAfterMs = ra !== null && /^\d+$/.test(ra) ? Number(ra) * 1000 : undefined;
   try {
     const e = zw.decodeErrorBody(body);
-    return new ZenError(resp.status, e.code, e.message, retryAfterMs);
+    return new ZenError(resp.status, e.code, e.message, retryAfterMs, e.trimmed_to);
   } catch {
     return new ZenError(resp.status, `http_${resp.status}`, resp.statusText, retryAfterMs);
   }

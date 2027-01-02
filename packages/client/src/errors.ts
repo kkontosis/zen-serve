@@ -11,6 +11,12 @@ export class ZenError extends Error {
     message: string,
     /** `Retry-After`, in ms, when the server sent one. */
     readonly retryAfterMs?: number,
+    /**
+     * `retained` (410): the topic's `trimmed_to`. Retention removed events
+     * after the offset asked for; reading on from here skips them
+     * (spec/api.md §7.3).
+     */
+    readonly trimmedTo?: Uint8Array,
   ) {
     super(message ? `${code}: ${message}` : code);
   }
