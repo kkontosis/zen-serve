@@ -314,6 +314,8 @@ export class Fs {
    * unlock (zendb.md §9.3).
    */
   async unlock(how?: Unlock, opts: HeaderOptions = {}): Promise<UnlockedFs> {
+    // A recovery sign-in's device: its slot's extra comes with the header.
+    if (!how && this.session.unlock.device) how = { device: this.session.unlock.device };
     const device = how && 'device' in how ? how.device.fingerprint : undefined;
     const stored = await this.header({ ...opts, ...(device ? { device } : {}) });
     if (!stored) throw new ZenError(404, 'not_found', `fs ${this.id} has no header`);

@@ -22,6 +22,7 @@ pub mod labels;
 #[cfg(feature = "opaque")]
 pub mod opaque;
 pub mod pwkey;
+pub mod recovery;
 pub mod rng;
 pub mod seal;
 pub mod share;

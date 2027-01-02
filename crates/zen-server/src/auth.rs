@@ -34,6 +34,7 @@ pub const IMPLEMENTED: &[AuthMethod] = &[
     AuthMethod::Mtls,
     AuthMethod::PasswordKey,
     AuthMethod::ShareLink,
+    AuthMethod::RecoveryKey,
 ];
 
 /// The order in which a client offers sign-in methods: the first one that
@@ -542,6 +543,7 @@ pub async fn issue_session(
         device_fp: cred.to_vec(),
         method: Some(method.name().into()),
         device_kem: None,
+        sealed_identity: None,
     }))
 }
 

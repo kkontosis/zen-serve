@@ -3,7 +3,7 @@ import type { DeviceSecret, Info, SigningIdentity, Session as WireSession } from
 import { b64url, utf8 } from './bytes.js';
 import { ZenError } from './errors.js';
 import { type Authenticator, passkeyGet } from './passkey.js';
-import { Session, type UnlockMaterial } from './session.js';
+import { openSealed, readCode, Session, type UnlockMaterial } from './session.js';
 import { Transport, type TransportOptions } from './transport.js';
 import { initWasm, zw } from './wasm.js';
 
@@ -86,6 +86,38 @@ export class Client {
     // make keyslots for the device (api.md §3.2, §15.2).
     if (s.device_kem === false) await session.publishDeviceKem(c.device);
     return session;
+  }
+
+  /**
+   * Sign in with a recovery code alone (method 8, auth.md §16.2). The
+   * session holds the member identity (`session.identity`, from the sealed
+   * seed), and the recovery device as its unlock material, so
+   * `fs.unlock()` opens every fs it has a slot in. `bad_code` for a
+   * mistyped code; 401 for a code that isn't a member's current key.
+   */
+  async signInRecovery(code: string): Promise<Session> {
+    const key = readCode(code);
+    try {
+      const challenge = await this.challenge();
+      const s = await this.transport.call(
+        '/v1/auth/recovery/session',
+        zw.encodeRecoverySessionRequest,
+        zw.decodeSession,
+        {
+          device: key.deviceFp,
+          challenge,
+          origin: this.origin,
+          sig: key.signSession(challenge, this.origin),
+        },
+      );
+      if (!s.sealed_identity) throw new ZenError(0, 'format', 'no sealed identity in the session');
+      const identity = openSealed(key, s.sealed_identity, s.user_fp);
+      const session = this.session(s, { device: key.device() });
+      session.useIdentity(identity);
+      return session;
+    } finally {
+      key.free();
+    }
   }
 
   /** The salt and Argon2id parameters of a login name (method 6, §3.5). */

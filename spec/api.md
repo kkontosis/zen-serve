@@ -26,7 +26,7 @@ The wire contract of zen-serve. It supersedes the draft in `docs/API.md` where t
   | 412 | `conn_closed` (a relayed connection is closing, closed or reaped, §14) | no |
   | 412 | `upload_gone` (an upload session that is closed, expired, unknown or another user's, §12.1) | no: open a new session |
   | 413 | `too_large` | no |
-  | 429 | `quota` (a quota or rate limit: groups per topic §8.1, ephemeral publishes §9.1, failed password sign-ins §3.6, §3.16, credentials per user §3.7, §3.8, §3.11, §3.13, §3.15, devices per user §15.2, fs quotas §6, §15.1) | later |
+  | 429 | `quota` (a quota or rate limit: groups per topic §8.1, ephemeral publishes §9.1, failed password and recovery sign-ins §3.6, §3.16, §3.18, credentials per user §3.7, §3.8, §3.11, §3.13, §3.15, devices per user §15.2, fs quotas §6, §15.1) | later |
   | 429 | `window` (a relayed connection's unwritten output is at `out_window`, §14.5) | once the node writes; the lease doorbell rings |
 
 * **Ids.** `fs` is the `u32` fs_id. `topic` is a topic id (16·n bytes, 1 ≤ n ≤ 16). `key_token` is 16 bytes. `version` (a value version) is a 10-byte versionstamp. `offset` is a 12-byte event offset (keyspace.md §2). `read_version` is a `u64`.
@@ -87,7 +87,8 @@ Device sign-in (method 1, auth.md §6).
 Session = { token: bytes(32), expires_unix: u64, user_fp: bytes(32),
             device_fp: bytes(32),   // the device, or for other methods the credential id (auth.md §3)
             method?: text,          // the sign-in method (auth.md §1)
-            device_kem?: bool }     // method 1: whether the server holds the device's FrodoKEM key (§15.2)
+            device_kem?: bool,      // method 1: whether the server holds the device's FrodoKEM key (§15.2)
+            sealed_identity?: bytes }   // method 8: the member's sealed identity seed (§3.18)
 ```
 
 A client signing in with a device key publishes the device's FrodoKEM public key (`/v1/devices/kem/put`, §15.2) when `device_kem` is false, so admins can wrap keyslots to it.
@@ -328,6 +329,48 @@ finish: { state: bytes,               // from start, unchanged
 * `start`: 400 for a name that doesn't normalize or a `request` of the wrong size or encoding; 401 for a malformed origin; 429 `quota` while the login name is locked for method 3 (auth.md §8.5; method 6 counts separately). Every `start` counts as a failed attempt until a `finish` succeeds. An unknown name gets a response of the same shape, and the configured parameters.
 * `finish` may go to any node of the cluster. 401 for a state that is expired (60 s), already used, altered or from another cluster; for an origin the policy refuses (§3.3), which may also pin the origin (auth.md §5.2); and, with one message, "unknown login name or wrong password", for every credential failure: an unknown name, a wrong finalization, a credential removed or replaced since `start`, a user no longer a member.
 * The session's `device_fp` is the OPAQUE credential's id, and `method` is `opaque`.
+
+### 3.17 `POST /v1/auth/recovery/set`
+
+Method 8, recovery keys (auth.md §16.1): set up or replace the caller's recovery key. Needs an interactive session of the user: an API token or a share link gets 403. 403 `method_disabled` if `recovery_keys` is off.
+
+```
+{ cert: bytes,            // the recovery device's certificate, issued by the caller (formats.md §7.4)
+  sealed: bytes(72) }     // the member's identity seed, sealed (formats.md §7.7)
+→ { id: bytes(32),        // the credential id: the recovery device's fingerprint
+    replaced?: bytes(32) } // the previous recovery credential's id, now deleted
+```
+
+* 400: `cert` doesn't verify against the caller's member identity in the head ACL, or `sealed` isn't 72 bytes.
+* 409 `conflict`: the device is registered to another user. 429 `quota`: the user holds 100 credentials, or 64 registered devices.
+* In one transaction: the device is registered (§15.2), the credential stored, and the user's previous recovery credential deleted with its sessions. Setting up the same device again replaces its sealed seed.
+
+### 3.18 `POST /v1/auth/recovery/session`
+
+Method 8 (auth.md §16.2): sign in with a recovery key. No session. 403 `method_disabled` if `recovery_keys` is off.
+
+```
+{ device: bytes(32),      // the recovery device's fingerprint
+  challenge: bytes(32), origin: text,
+  sig: bytes }            // the recovery device's signature, purpose zen/v1/sig/recovery-session (formats.md §7.7, §10)
+→ Session (§3.2), with sealed_identity
+```
+
+* 429 `quota` while the client's address is locked for method 8 after too many failures (auth.md §16.3).
+* 401 for a dead or spent challenge, or an origin the policy refuses (§3.3).
+* 401 `unauthorized` with one message, "unknown or wrong recovery key", for every credential failure: an unknown device, a bad signature, a user no longer a member. Each one counts towards the lock.
+* The session's `device_fp` is the recovery device's fingerprint, `method` is `recovery_key`, and `sealed_identity` the stored sealed seed.
+
+### 3.19 `POST /v1/auth/recovery/identity`
+
+Method 8 (auth.md §16.2): the caller's sealed identity seed, to restore the identity with the code in a session of another method.
+
+```
+{} → { device: bytes(32),   // the recovery device's fingerprint, in the AAD (formats.md §7.7)
+       sealed: bytes(72) }
+```
+
+* Needs an interactive session of the user (403 otherwise). 403 `method_disabled` if `recovery_keys` is off. 404 `not_found` if the user has no recovery credential.
 
 ## 4. ACL and fs headers
 
@@ -921,6 +964,7 @@ POST /v1/devices/get      {devices: [bytes(32)]}      → {devices: [{device, us
 * **`register`** adds a device enrolled by its user, without an admin: `cert` is a device certificate (formats.md §7.4) that verifies against the caller's member identity in the current ACL (400 otherwise). It returns the device's fingerprint. Registering a device again is a no-op, so a registration is safe to resend. A user holds at most 64 registered devices (429 `quota`).
 * **`get`** returns the certificate of each known device, from the registry. Unknown devices are left out. Verifiers check every certificate against the member identity of `user` in the ACL they have verified, so the server can't introduce a device.
 * Devices whose certificates are in the ACL need no registration.
+* A member's recovery device (auth.md §16) is registered by `/v1/auth/recovery/set` (§3.17), under the same limit.
 
 ```
 POST /v1/devices/kem/put {device: bytes(32), kem: bytes}   → {}

@@ -1449,6 +1449,78 @@ pub fn new_seed() -> R<Vec<u8>> {
     random_bytes(32)
 }
 
+// ------------------------------------------------------------------ recovery keys
+
+/// An account recovery key (sign-in method 8, formats.md §7.7): the key R,
+/// the recovery device it derives and the key sealing the member's
+/// identity seed. Secret: R leaves only as the code.
+#[wasm_bindgen]
+pub struct RecoveryKey(zen_core::recovery::RecoveryKey);
+
+#[wasm_bindgen]
+impl RecoveryKey {
+    /// A fresh key.
+    pub fn generate() -> R<RecoveryKey> {
+        Ok(RecoveryKey(
+            zen_core::recovery::RecoveryKey::generate(&mut OsRng).map_err(core_err)?,
+        ))
+    }
+
+    /// Read a code (dashes, spaces and case ignored; I, L read as 1 and O
+    /// as 0). A mistyped code is a `format` error.
+    #[wasm_bindgen(js_name = fromCode)]
+    pub fn from_code(code: &str) -> R<RecoveryKey> {
+        Ok(RecoveryKey(
+            zen_core::recovery::RecoveryKey::from_code(code).map_err(core_err)?,
+        ))
+    }
+
+    /// The code: 56 characters in 14 groups of 4, joined by `-`.
+    #[wasm_bindgen(getter)]
+    pub fn code(&self) -> String {
+        self.0.code()
+    }
+
+    /// The recovery device (a new handle; the caller frees it).
+    pub fn device(&self) -> DeviceSecret {
+        DeviceSecret(self.0.new_device())
+    }
+
+    /// The recovery device's fingerprint: the credential id.
+    #[wasm_bindgen(getter, js_name = deviceFp)]
+    pub fn device_fp(&self) -> Vec<u8> {
+        self.0.device_fp().to_vec()
+    }
+
+    /// Seal the member identity `identity`'s seed (72 bytes).
+    #[wasm_bindgen(js_name = sealIdentity)]
+    pub fn seal_identity(&self, identity: &SigningIdentity) -> R<Vec<u8>> {
+        Ok(self
+            .0
+            .seal_identity(&identity.0, &mut OsRng)
+            .map_err(core_err)?
+            .to_vec())
+    }
+
+    /// Open a sealed identity of the member `user_fp`; `decrypt` unless it
+    /// opens and derives that member's identity.
+    #[wasm_bindgen(js_name = openIdentity)]
+    pub fn open_identity(&self, sealed: &[u8], user_fp: &[u8]) -> R<SigningIdentity> {
+        Ok(SigningIdentity(
+            self.0
+                .open_identity(sealed, &arr(user_fp)?)
+                .map_err(core_err)?,
+        ))
+    }
+
+    /// Sign a session challenge for `origin` (purpose
+    /// `zen/v1/sig/recovery-session`).
+    #[wasm_bindgen(js_name = signSession)]
+    pub fn sign_session(&self, challenge: &[u8], origin: &str) -> R<Vec<u8>> {
+        self.0.sign_session(challenge, origin).map_err(core_err)
+    }
+}
+
 // ------------------------------------------------------------------ password keys
 
 /// A password-derived signing key (sign-in method 6). Secret.

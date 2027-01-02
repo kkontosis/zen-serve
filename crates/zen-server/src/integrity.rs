@@ -254,33 +254,45 @@ pub async fn register(
     let (device, _) = verify_device_cert(&member.identity, &req.cert)
         .map_err(|_| bad_request("the certificate doesn't verify against the caller's identity"))?;
     let dev = device.fingerprint();
-    let mut record = caller.user.to_vec();
-    record.extend_from_slice(&req.cert);
     // Idempotent: registering again is a no-op, so a resend after an
     // unknown result finds the device registered.
     txn_loop!(st.store, None, idempotent, |t| {
-        match registered(&mut t, &dev).await? {
-            Some((user, _)) if user == caller.user => return Ok(()),
-            Some(_) => return Err(conflict("the device belongs to another user")),
-            None => {}
-        }
-        let pfx = keys::user_devices(&caller.user).finish();
-        let n = t
-            .get_range(&pfx, &keys::end_of(&pfx), MAX_USER_DEVICES, false)
-            .await?
-            .len();
-        if n >= MAX_USER_DEVICES {
-            return Err(quota(format!(
-                "a user registers at most {MAX_USER_DEVICES} devices"
-            )));
-        }
-        t.set(&keys::device(&dev), &record);
-        t.set(&keys::user_devices(&caller.user).bytes(&dev).finish(), &[]);
-        Ok(())
+        register_in(&mut t, &caller.user, &dev, &req.cert).await
     })?;
     Ok(Cbor(DeviceRegistered {
         device: dev.to_vec(),
     }))
+}
+
+/// Register device `dev` of `user`, whose certificate `cert` the caller has
+/// verified against the user's identity: a no-op if it is already theirs,
+/// 409 if it is another user's, 429 past the 64-device limit (api.md §15.2).
+pub(crate) async fn register_in(
+    t: &mut Box<dyn Txn>,
+    user: &Fp,
+    dev: &Fp,
+    cert: &[u8],
+) -> ApiResult<()> {
+    match registered(t, dev).await? {
+        Some((u, _)) if u == *user => return Ok(()),
+        Some(_) => return Err(conflict("the device belongs to another user")),
+        None => {}
+    }
+    let pfx = keys::user_devices(user).finish();
+    let n = t
+        .get_range(&pfx, &keys::end_of(&pfx), MAX_USER_DEVICES, false)
+        .await?
+        .len();
+    if n >= MAX_USER_DEVICES {
+        return Err(quota(format!(
+            "a user registers at most {MAX_USER_DEVICES} devices"
+        )));
+    }
+    let mut record = user.to_vec();
+    record.extend_from_slice(cert);
+    t.set(&keys::device(dev), &record);
+    t.set(&keys::user_devices(user).bytes(dev).finish(), &[]);
+    Ok(())
 }
 
 /// The `frodo_fp` of a known device: certified in the current ACL, or

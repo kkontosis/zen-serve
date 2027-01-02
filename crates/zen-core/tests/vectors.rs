@@ -846,3 +846,33 @@ fn share_vectors_open_from_files() {
         assert!(share::open_part(&keys, fs, (i + 1) % n, n, &sealed).is_err());
     }
 }
+
+#[test]
+fn recovery_vectors_open_from_files() {
+    use zen_core::recovery::RecoveryKey;
+    let v = load("recovery.json");
+    let r: [u8; 32] = hx(&v["r"]).try_into().unwrap();
+    let k = RecoveryKey::from_code(v["code"].as_str().unwrap()).unwrap();
+    assert_eq!(k.code(), v["code"].as_str().unwrap());
+    assert_eq!(RecoveryKey::from_bytes(&r).code(), k.code());
+    assert_eq!(k.device().public().encode(), hx(&v["device_public"]));
+    assert_eq!(k.device_fp().to_vec(), hx(&v["device_fp"]));
+    let user_fp: [u8; 32] = hx(&v["user_fp"]).try_into().unwrap();
+    let id = k.open_identity(&hx(&v["sealed"]), &user_fp).unwrap();
+    assert_eq!(id.public().fingerprint(), user_fp);
+    let seed: [u8; 32] = hx(&v["identity_seed"]).try_into().unwrap();
+    assert_eq!(
+        zen_core::sig::SigningIdentity::from_seed(&seed).public(),
+        id.public()
+    );
+    let msg = zen_core::pwkey::session_message(&hx(&v["challenge"]), v["origin"].as_str().unwrap());
+    k.device()
+        .public()
+        .signing()
+        .verify(
+            zen_core::labels::SIG_RECOVERY_SESSION,
+            &msg,
+            &hx(&v["session_sig"]),
+        )
+        .unwrap();
+}
