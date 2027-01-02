@@ -205,7 +205,10 @@ export class TabSource implements StreamSource {
             hlc: m.hlc,
             data: m.data,
           });
-        } else this.end(r.l, new ZenError(0, m.code, m.message));
+        } else {
+          const status = typeof m.status === 'number' ? m.status : 0;
+          this.end(r.l, new ZenError(status, m.code, m.message, undefined, m.trimmedTo));
+        }
         return;
       }
       default:
@@ -459,7 +462,11 @@ class ProxyHost {
       case 'sub':
         this.open(m, () =>
           this.src.subscribe(
-            { fs: this.db.fs, prefix: m.prefix as Uint8Array },
+            // One topic by its id, not a prefix: the server reports
+            // retention on a topic subscription only (api.md §9).
+            m.exact
+              ? { fs: this.db.fs, id: m.prefix as Uint8Array }
+              : { fs: this.db.fs, prefix: m.prefix as Uint8Array },
             {
               ...(m.after ? { after: m.after as Uint8Array } : {}),
               onEvent: (e) => {
@@ -541,7 +548,15 @@ class ProxyHost {
 
   private ended(m: Wire, e: ZenError): void {
     if (!this.subs.delete(m.rsid)) return;
-    this.post({ t: 'end', to: m.from, rsid: m.rsid, code: e.code, message: e.message });
+    this.post({
+      t: 'end',
+      to: m.from,
+      rsid: m.rsid,
+      code: e.code,
+      message: e.message,
+      status: e.status,
+      ...(e.trimmedTo ? { trimmedTo: e.trimmedTo } : {}),
+    });
   }
 
   /** A tab left: drop its subscriptions. */

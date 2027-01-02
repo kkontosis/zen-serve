@@ -4,15 +4,8 @@
 import { bytes, type UnlockedFs, zw } from '@zen/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type World, world } from '../../client/test/helpers.js';
-import {
-  type BroadcastChannelLike,
-  Db,
-  type DbOptions,
-  DirectSource,
-  type LockManagerLike,
-  type Message,
-  TabSource,
-} from '../src/index.js';
+import { Db, type DbOptions, DirectSource, type Message, TabSource } from '../src/index.js';
+import { FakeBus, FakeLocks } from './tabs.js';
 
 let w: World;
 let fs: UnlockedFs;
@@ -35,66 +28,6 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 10_000): Promi
     if (Date.now() > end) throw new Error('timed out waiting');
     await sleep(20);
   }
-}
-
-/** In-memory Web Locks: one exclusive queue per name. */
-class FakeLocks implements LockManagerLike {
-  private readonly tails = new Map<string, Promise<void>>();
-
-  async request(
-    name: string,
-    opts: { mode: 'exclusive'; signal?: AbortSignal },
-    cb: (lock: unknown) => Promise<unknown>,
-  ): Promise<unknown> {
-    const prev = this.tails.get(name) ?? Promise.resolve();
-    let done!: () => void;
-    const mine = new Promise<void>((r) => {
-      done = r;
-    });
-    this.tails.set(
-      name,
-      prev.then(() => mine),
-    );
-    try {
-      await new Promise<void>((res, rej) => {
-        prev.then(res);
-        opts.signal?.addEventListener('abort', () => rej(new Error('AbortError')));
-      });
-      return await cb({ name });
-    } finally {
-      done();
-    }
-  }
-}
-
-/** In-memory BroadcastChannels: async, structured-cloned, never to the sender. */
-class FakeBus {
-  private readonly chans = new Map<string, Set<BroadcastChannelLike>>();
-  /** Messages posted, by type. */
-  readonly sent = new Map<string, number>();
-
-  open = (name: string): BroadcastChannelLike => {
-    const set = this.chans.get(name) ?? new Set();
-    this.chans.set(name, set);
-    const bus = this;
-    const ch: BroadcastChannelLike = {
-      onmessage: null,
-      postMessage(m: unknown) {
-        const data = structuredClone(m);
-        const t = (data as { t: string }).t;
-        bus.sent.set(t, (bus.sent.get(t) ?? 0) + 1);
-        for (const c of set) {
-          if (c === ch) continue;
-          setTimeout(() => set.has(c) && c.onmessage?.({ data }), 0);
-        }
-      },
-      close() {
-        set.delete(ch);
-      },
-    };
-    set.add(ch);
-    return ch;
-  };
 }
 
 /** Tabs of one database: shared locks and bus. */

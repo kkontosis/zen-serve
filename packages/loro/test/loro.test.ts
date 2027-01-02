@@ -24,7 +24,7 @@ import { LoroDoc } from 'loro-crdt';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type World, world } from '../../client/test/helpers.js';
 import type { BroadcastChannelLike } from '../../db/src/proxy.js';
-import { type LoroHandle, openLoro } from '../src/index.js';
+import { LORO_HOLD, type LoroHandle, openLoro } from '../src/index.js';
 
 let w: World;
 let dir: string;
@@ -772,5 +772,78 @@ describe('tabs', () => {
     await hb.close();
     await ta.close();
     await tb.close();
+  });
+});
+
+describe('retention (§20.5)', () => {
+  const held = async (h: LoroHandle) =>
+    (await h.topic.retention()).holds.find((x) => bytes.equal(x.name, LORO_HOLD))?.offset;
+
+  it('the hold keeps every update until a snapshot covers it; a fresh load has every edit', async () => {
+    const name = ns();
+    const a = await installation();
+    const da = await open(a.fs, name);
+    const ha = await openLoro(da, 'doc', { snapshotEvery: 10_000 });
+    await ha.ready;
+    for (let i = 0; i < 12; i++) {
+      type(ha, `${i % 10}`);
+      await ha.flush();
+    }
+    await until(() => !!ha.lastOffset && ha.pending === 0);
+    // The strictest rule, and a trim by it: held from the start, nothing goes.
+    await ha.topic.setRetention({ maxBytes: 1 });
+    expect((await ha.topic.trim()).trimmed).toBe(0);
+    expect(await held(ha)).toEqual(new Uint8Array(12));
+    const b = await installation();
+    const db = await open(b.fs, name);
+    const hb = await openLoro(db, 'doc');
+    await hb.ready;
+    expect(text(hb)).toBe(text(ha));
+
+    // Compacted: the hold moves to the row's offset, and what it covers goes.
+    await ha.compact();
+    const row = (await snapRow(da, 'doc'))!;
+    expect(await held(ha)).toEqual(row.offset);
+    type(ha, ' after');
+    await ha.flush();
+    await until(() => ha.pending === 0);
+    expect((await ha.topic.trim()).trimmed).toBe(12);
+    expect(await updates(ha)).toBe(1);
+    const c = await installation();
+    const dc = await open(c.fs, name);
+    const hc = await openLoro(dc, 'doc');
+    await hc.ready;
+    expect(text(hc)).toBe(text(ha));
+    for (const h of [ha, hb, hc]) await h.close();
+    for (const d of [da, db, dc]) await d.close();
+  });
+
+  it('a forced trim past the hold: a warning, and the document still loads', async () => {
+    const name = ns();
+    const a = await installation();
+    const da = await open(a.fs, name);
+    const ha = await openLoro(da, 'doc', { snapshotEvery: 10_000 });
+    await ha.ready;
+    type(ha, 'kept');
+    await ha.flush();
+    await until(() => !!ha.lastOffset && ha.pending === 0);
+    await ha.compact();
+    type(ha, ' lost');
+    await ha.flush();
+    await until(() => ha.pending === 0);
+    await ha.topic.setRetention({ maxBytes: 1 });
+    const r = await ha.topic.trim({ force: true });
+    expect(r.passedHolds.map((x) => bytes.hex(x))).toEqual([bytes.hex(LORO_HOLD)]);
+    const b = await installation();
+    const warns: string[] = [];
+    const db = await open(b.fs, name, { warn: (m) => warns.push(m) });
+    const hb = await openLoro(db, 'doc');
+    await hb.ready;
+    expect(text(hb)).toBe('kept');
+    expect(warns.some((m) => m.includes('edits were lost'))).toBe(true);
+    await ha.close();
+    await hb.close();
+    await da.close();
+    await db.close();
   });
 });
