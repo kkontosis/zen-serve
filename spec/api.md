@@ -25,6 +25,7 @@ The wire contract of zen-serve. It supersedes the draft in `docs/API.md` where t
   | 412 | `cursor_moved`, `not_leader`, `claim_lost` | not for this event |
   | 412 | `conn_closed` (a relayed connection is closing, closed or reaped, §14) | no |
   | 412 | `upload_gone` (an upload session that is closed, expired, unknown or another user's, §12.1) | no: open a new session |
+  | 410 | `retained` (a log read after an offset below the topic's `trimmed_to`: retention removed events after it, §7.3; the error carries `trimmed_to: bytes(12)`) | from `trimmed_to`, knowing events were lost |
   | 413 | `too_large` | no |
   | 429 | `quota` (a quota or rate limit: groups per topic §8.1, ephemeral publishes §9.1, failed password and recovery sign-ins §3.6, §3.16, §3.18, credentials per user §3.7, §3.8, §3.11, §3.13, §3.15, devices per user §15.2, fs quotas §6, §15.1) | later |
   | 429 | `window` (a relayed connection's unwritten output is at `out_window`, §14.5) | once the node writes; the lease doorbell rings |
@@ -41,7 +42,7 @@ No authentication. Returns:
   formats: [1],
   features: [text],                  // e.g. "kv", "log", "consume", "ephemeral", "static", "fs", "crdt_rows", "fs_pages", "svc",
                                      //   "checkpoints", "signed_header", "lease", "devices" (§15, §16, §4.4),
-                                     //   "fs_cdc", "upload_sessions" (§6, §12.1)
+                                     //   "fs_cdc", "upload_sessions" (§6, §12.1), "retention" (§7.3)
   cross_origin_isolation: bool,      // DESIGN-3 §4.2
   claimed: bool,                     // an ACL exists
   time_ms: u64,                      // server clock, unix ms (HLC observation, fs.md §2)
@@ -446,7 +447,8 @@ POST /v1/commit
   upload?: {fs, session: bytes(16)},                        // the upload session its chunks and pages go under (§12.1)
   crdt_ops?: [CrdtOp],                                      // filesystem operations (fs.md §3, §4), CRDT rows (§13)
   svc?: [SvcStep],                                          // relayed-service steps (§14.5)
-  fence?: [{fs, name: bytes, token: u64}] }                 // fenced leases the commit depends on (§16)
+  fence?: [{fs, name: bytes, token: u64}],                 // fenced leases the commit depends on (§16)
+  holds?: [{fs, topic: bytes, name: bytes(16), offset?: bytes(12)}] }  // retention holds (§7.3); no offset = release
 → { commit_version: u64, versionstamp: bytes(10), appended: [bytes(12)], dots: [bytes(12)],
     set_dots: [bytes(12)] }                                  // one per `add`, in order (§13)
 
@@ -464,7 +466,7 @@ CrdtOp = {fs, tree: bytes(16), op: "move",  node: bytes(16), parent: bytes(16), 
 The whole commit is **one storage transaction**: all of it applies, or none of it.
 
 1. **Idempotency.** If `commit_id` already committed, the stored result is returned and nothing is applied again. The record is kept for `idempotency_ttl_secs` (default 24 h, G13). A `commit_id` reused by a different device returns 409 `commit_id_reused`.
-2. **Permissions and limits.** Writes, clears and fences need fs `write`. `expect` and `expect_ranges` need fs `read`. Appends need topic `append`; consumes and `svc` steps need topic `consume`. Then sizes and quotas are checked: at most `max_commit_ops` operations, and at most `max_commit_bytes` counting every payload plus 512 bytes per operation for its keys and index entries.
+2. **Permissions and limits.** Writes, clears and fences need fs `write`. `expect` and `expect_ranges` need fs `read`. Appends and holds need topic `append`; consumes and `svc` steps need topic `consume`. Then sizes and quotas are checked: at most `max_commit_ops` operations, and at most `max_commit_bytes` counting every payload plus 512 bytes per operation for its keys and index entries.
 3. **Short mode.** With `read_version`, the transaction runs at that version, and every `read_conflicts` range conflicts with any write committed after it. That gives full serializability, including phantoms. Anything else the server reads (cursors, leases, idempotency) is checked the same way. A conflict returns 409 `conflict`.
 4. **Long mode.**
    * Each `expect` key is re-read: its version must equal `version`, or the key must be absent when `version` is null.
@@ -474,7 +476,7 @@ The whole commit is **one storage transaction**: all of it applies, or none of i
    * Any mismatch returns 409 `conflict`.
 5. **Clears**, then **writes**. `clear_ranges` apply first (each range at most `max_range_items` keys and `max_range_bytes`, else 413), then `writes`, where the last write to a key wins.
 6. **Fences** (§16) are checked first, in order: each named lease is read normally, and must hold `token`, name the caller's device as holder, and not have expired or been released at the commit's read; otherwise 412 `claim_lost`, and nothing applies. A server without the feature `"lease"` refuses `fence` (400). **Consumes** (§8.3) are processed next, in order. Then the **`svc` steps** (§14.5), in order; each step and each of its output records count as one operation, and the records and state toward `max_commit_bytes`.
-7. **Appends.** Each append gets offset `versionstamp ‖ u16(i)`, with `i` its index in `append`. Appends become visible only when the commit commits, so events published inside an aborted transaction never exist.
+7. **Appends.** Each append gets offset `versionstamp ‖ u16(i)`, with `i` its index in `append`. Appends become visible only when the commit commits, so events published inside an aborted transaction never exist. **Holds** (§7.3) apply after them, in order, each counting as one operation; a server without the feature `"retention"` refuses `holds` (400).
 8. **Chunks** are stored (each needs fs `write`, at most `max_value_bytes`).
 9. **CRDT operations** apply in list order (fs.md §3, §4); each needs fs `write`. `meta` is at most `max_value_bytes`; so is a `write`'s `manifest` plus 16 bytes per entry of `chunks` or `pages` (the stored version holds both, keyspace.md §3.6). That bounds an inline file at about `max_value_bytes / 32` chunks, and a paged one at about `max_value_bytes / 64` pages (fs.md §4). A `write` carries `chunks` or `pages`, never both (400). Chunks apply before pages, and pages before the operations, so a commit can upload a file's last chunks, its last page and its `write` together. Each page counts as one operation toward `max_commit_ops`, and its data plus 48 bytes per chunk it lists (the reference counts it adds) toward `max_commit_bytes`. A server without the feature `"fs_pages"` refuses `pages` (400), and one without `"fs_cdc"` refuses pages of form 2 (formats.md §11.6, 400). With `upload` (§12.1), every chunk and page the commit puts is also referenced by that session; a server without the feature `"upload_sessions"` refuses the field (400). Each `write` gets the dot `versionstamp ‖ u16(i)`, where `i` is its index among the commit's writes, returned in `dots`. A replayed commit returns the same `dots`. The CRDT-row operations `row`, `lww`, `ctr`, `add` and `rem` follow §13.2; each `add` gets the dot `versionstamp ‖ u16(i)`, where `i` is its index among the commit's `add`s, returned in `set_dots`, and a replayed commit returns the same `set_dots`. A server without the feature `"crdt_rows"` refuses them (400).
 
@@ -488,11 +490,78 @@ The whole commit is **one storage transaction**: all of it applies, or none of i
 
 ```
 {fs, topic: bytes, after?: bytes(12), key_token?: bytes(16), limit?}
-→ {events: [{offset: bytes(12), key_token: bytes(16)?, envelope: bytes}], more: bool}
+→ {events: [{offset: bytes(12), key_token: bytes(16)?, envelope: bytes}], more: bool, trimmed_to?: bytes(12)}
 ```
 
 * Returns events strictly after `after`, which defaults to the zero offset. With `key_token`, it returns only that key's events.
 * Needs topic `read`.
+* A non-zero `after` below the topic's `trimmed_to` returns 410 `retained` (§7.3): retention removed events the reader hasn't seen. The zero offset reads from the oldest kept event and never fails this way.
+* `trimmed_to` is the topic's, when retention has removed events: the topic reached at least it (formats.md §14.4).
+
+### 7.3 Retention
+
+Events are removed oldest first, once their topic is over a byte cap or they are older than an age cap. The rules come in layers, and the stricter rule always wins; each dimension (age, bytes) is worked out separately, and an absent limit means none.
+
+| Layer | Set by | Scope |
+|---|---|---|
+| forced | the operator, `[retention] max_age` / `max_bytes` (operations.md §10) | every topic; binds admins too |
+| admin | an admin, this section | one topic (`ra`), or the fs (`raf`) |
+| member | a member with topic `append` | one topic (`rt`) |
+| default | the operator, `[retention] default_max_age` / `default_max_bytes` | every topic without an admin rule; shipped as 1 GiB of bytes |
+
+```
+admin     = admin's topic rule, else admin's fs rule     // the narrower admin rule replaces the wider one
+base      = admin, else default                          // an admin may raise the default
+effective = min(forced, base, member)
+```
+
+* **Age** is measured on the commit-version clock (keyspace.md §2): an event is older than `max_age_secs` once the current version passes its offset's version by `max_age_secs × 1,000,000`. No wall clock is trusted.
+* **Bytes** are the topic's `tb` counter (keyspace.md §3.2): each event counts its envelope plus the topic id, as fs quotas do.
+* **The floor.** Outside a forced trim, no event is removed that a consumer group on the topic hasn't delivered and committed:
+  * `sequential`, `single_key`: the first event after the committed cursor.
+  * `partitioned`: the first event of each partition after that partition's cursor; an idle partition holds nothing back.
+  * `per_key`: the oldest entry of the ready list.
+  * `broadcast` groups keep no server cursor and hold nothing back. Their readers, and subscribers, learn of a loss through 410 `retained`.
+  * **A retention hold** (`rh`, keyspace.md §3.2): the first event after the hold's offset. A hold is how a client keeps events that aren't covered elsewhere yet, such as a document's updates newer than its last snapshot (zendb.md §20.5).
+* **Holds** are set in a commit (`holds`, §6), which needs topic `append`:
+  * `name` is a 16-byte token the client picks. A topic has at most 16 holds; a 17th returns 429 `quota`.
+  * A hold only moves forward: an offset older than the stored one leaves it. So two clients moving one hold need no coordination.
+  * No `offset` releases the hold.
+  * The hold is read in the commit's transaction and the trim's with conflict tracking, so a hold set while a trim runs either comes first (and holds) or conflicts.
+* The sweeper (every `sweep_interval_secs`, on every node) trims each topic over its effective policy down to its floor, in batches of at most 1,000 events per transaction. Each batch is idempotent, so nodes sweeping at once remove every event once.
+* A trim removes the keys listed in keyspace.md §3.2, moves the fs quota counter down, and raises `trimmed_to`. DLQ entries hold copies of their events, so they are kept.
+* **A consumer behind `trimmed_to`** (only after a forced trim) continues from the oldest kept event: the next `/v1/consume/next` delivers it, and a `per_key` key whose pending event was removed moves to its next kept event, losing its claim.
+
+#### `POST /v1/log/retention/set`
+
+```
+{fs, topic?: bytes, admin?: bool, max_age_secs?: u64, max_bytes?: u64} → {}
+```
+
+* Without `admin`, sets the member rule of `topic`. Needs topic `append`. Without `topic`, 400.
+* With `admin: true`, sets the admin rule of `topic`, or of the fs when `topic` is absent. Admins only (interactive sessions, as §4).
+* Neither limit given clears the rule. A limit of 0 is refused (400): to keep nothing, trim.
+
+#### `POST /v1/log/retention/get`
+
+```
+{fs, topic: bytes}
+→ {effective: policy, forced?: policy, default?: policy, admin_fs?: policy, admin_topic?: policy,
+   member?: policy, bytes: u64, trimmed_to?: bytes(12), holds: [{name: bytes(16), offset: bytes(12)}]}
+```
+
+`policy` is `{max_age_secs?, max_bytes?}`. Needs topic `read`.
+
+#### `POST /v1/log/trim`
+
+```
+{fs, topic: bytes, before?: bytes(12), force?: bool}
+→ {trimmed: u64, trimmed_to?: bytes(12), passed: [bytes], passed_holds: [bytes(16)]}
+```
+
+* Admins only. Trims now: every event below `before`, or what the effective policy removes when `before` is absent.
+* Without `force`, stops at the floor. With `force`, passes it: `passed` names the groups whose undelivered events were removed, and `passed_holds` the holds whose events were.
+* Runs in batches until done; `trimmed` counts the events removed.
 
 ## 8. Consumer groups
 
@@ -575,9 +644,9 @@ POST /v1/consume/dlq/drop  {fs, group, id} → {}
 
 ### 8.5 `POST /v1/consume/cursor`
 
-`{fs, group, partition? | key_token?}` → `{cursor: bytes(12), low_watermark: bytes(12)?}`
+`{fs, group, partition? | key_token?}` → `{cursor: bytes(12), low_watermark: bytes(12)?, trimmed_to: bytes(12)?}`
 
-`low_watermark` is the offset of the oldest pending event in a `per_key` group's ready list.
+`low_watermark` is the offset of the oldest pending event in a `per_key` group's ready list. `trimmed_to` is the topic's (§7.3), when retention has removed events.
 
 ## 9. WebSocket `/v1/stream`
 
@@ -612,6 +681,7 @@ POST /v1/consume/dlq/drop  {fs, group, id} → {}
 
 * Consumer delivery is not pushed over the stream: `/v1/consume/next` with `wait_ms` long-polls instead (§8.3).
 * Watches only wake a subscription. The data always comes from a range read after the subscription's cursor, so reconnecting with the last received `offset` loses nothing.
+* A topic subscription whose cursor falls below the topic's `trimmed_to` (§7.3), at the start or while it catches up, ends with `err` code `retained` and its `trimmed_to`. Prefix subscriptions don't report retention: they skip removed events.
 * Ephemeral data is sealed by the client as an event body of the topic under a reserved key token (formats.md §5), so only holders of the topic key read it. The server forwards it as opaque bytes. Receivers drop replays by its hlc (§9.2, G21).
 
 ### 9.1 Ephemeral messages across nodes

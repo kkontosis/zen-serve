@@ -754,6 +754,7 @@ A client keeps **pins** per fs: the head `(seq, HC)` of each device it has verif
 
 Then, for every server answer about an object, the **freshness rule**: an answer older than the object's pin is a **rollback**:
 * a topic whose newest offset is below the pinned `head`, or a chain whose events end before the pinned `dseq` (a withheld tail, GAPS G26)
+  * Retention (api.md §7.3) removes a topic's oldest events. A read reports the topic's `trimmed_to`, the server's statement that the topic reached at least that offset, so it counts as reached: a pinned `head` at or below it is not a rollback. A server can use this to delete events early, but not to hide that the topic reached them (a later read with a lower `trimmed_to` that also ends below the pin is a rollback).
 * a tree whose `ops` is below the pinned `ops`, or at the same `ops` with another `chain` or `state`
 * a namespace or volume root with a lower `seq`, or the same `seq` and another hash
 * a relayed connection whose `in_acked` or `out_head` is below the pinned one

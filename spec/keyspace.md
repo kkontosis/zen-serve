@@ -50,8 +50,16 @@ Quota counters are read with snapshot reads, so concurrent commits don't conflic
 | `pack("lh", fs, topic)` | `versionstamp` of the last append; watched to wake topic subscribers |
 | `pack("gl", fs, vs)` | `topic`: fs-wide index in offset order, used by prefix subscriptions |
 | `pack("gh", fs)` | `versionstamp` of the last append in the fs; watched to wake prefix subscribers |
+| `pack("tb", fs, topic)` | `i64` little-endian, atomic add: the topic's bytes, counted as the fs quota counts them (`envelope` + `topic` per event). Moved by every append and trim |
+| `pack("rt", fs, topic)` | a member's retention policy for the topic (api.md §7.3) |
+| `pack("ra", fs, topic)` | an admin's retention policy for the topic |
+| `pack("raf", fs)` | an admin's retention policy for the fs |
+| `pack("rf", fs, topic)` | `trimmed_to`: the offset of the newest event retention removed |
+| `pack("rh", fs, topic, name)` | a retention hold (api.md §7.3): the offset up to which its events may go; `name` is 16 bytes |
 
 **Event entry:** `u8 flags ‖ [key_token(16) if flags & 1] ‖ envelope`. The envelope is the sealed event (formats.md §4, kind 2), stored verbatim.
+
+**Retention policy:** CBOR `{max_age_secs?: u64, max_bytes?: u64}`. A trim (api.md §7.3) removes, for each event below its cut: the `log` entry, its `lk` entry, its `gl` entry and, for every `partitioned` group on the topic that indexed it, its `lp` entry. It subtracts the event's bytes from `tb` and from `q(fs, "bytes")`, and raises `rf`.
 
 ### 3.3 Consumer groups
 

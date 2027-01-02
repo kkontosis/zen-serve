@@ -615,9 +615,9 @@ In a browser, every tab of one origin is the same device and shares the same cac
   * the stream connection
 * **Other tabs** run their own transactions (they are serializable either way) and send the owner their subscriptions (`on`, ephemeral, the inbox) over the `BroadcastChannel` `zen/db/<fs>/<ns>`. A `SharedWorker` owner is a later option (TD-DB-SHAREDWORKER).
   * **Start.** A tab resolves its subscription's start itself (`after`, or the offset after its read version), so the start doesn't depend on which tab owns.
-  * **Log events** are forwarded sealed: the owner subscribes to the topic id (a prefix, with no topics to open), and each tab opens the envelopes with its own topic keys, which also observes their HLCs.
+  * **Log events** are forwarded sealed: the owner subscribes to the topic id (with no topics to open), and each tab opens the envelopes with its own topic keys, which also observes their HLCs. A subscription to one topic (`exact`) is made as a topic subscription, not a prefix one, so the server reports retention on it (api.md §9).
   * **Ephemeral messages** are forwarded opened: the stream has no sealed form for them. The channel is same-origin, like the caches.
-  * **Messages.** A tab sends `hello` (who owns?), `sub {prefix, exact, after}`, `esub {path}`, `unsub`, `epub {path, data}` and `bye` (when it closes or the page hides). The owner answers `owner` (on taking the lock and to `hello`), `ok` / `err` to each request, `ev` / `eev` for each event, and `end` when a subscription ends.
+  * **Messages.** A tab sends `hello` (who owns?), `sub {prefix, exact, after}`, `esub {path}`, `unsub`, `epub {path, data}` and `bye` (when it closes or the page hides). The owner answers `owner` (on taking the lock and to `hello`), `ok` / `err` to each request, `ev` / `eev` for each event, and `end {code, message, status, trimmed_to?}` when a subscription ends, from which the tab rebuilds the error.
 * **When the owner closes,** its lock is released and the next tab takes over:
   * every tab re-subscribes through it (or, itself, directly) from the last offset it delivered, and drops offsets at or before it: nothing is lost or repeated
   * it waits for any old lease to expire, or re-campaigns (api.md §8.2)
@@ -745,6 +745,9 @@ So any chain of handled messages can be followed back to its first cause.
 * **Durable handlers.** With `cursor`, the handler is `handler(msg, tx)`. It runs in a transaction that also reads and advances the cursor row, and skips events at or before it. So the handler's database effects happen **exactly once per device and cursor name**, even across crashes.
   * Events may be batched: one transaction per batch of up to `batch` events (default 1).
   * A handler that throws stops the subscription (a restart retries from the cursor). A batch whose transaction still conflicts after its attempts runs again after a backoff: other writers winning isn't a failed handler, and in an authenticated database (§14.5) every writer conflicts with every other.
+* **Retention** (api.md §7.3). An `on` subscription isn't a consumer group, so retention doesn't wait for it. One that starts, or resumes after a reconnection, behind the topic's `trimmed_to` gets the error `retained` (with `trimmedTo`) through `onError`, and then, by `onRetained`:
+  * `'stop'` (the default): the subscription stops. Nothing is skipped without the app choosing it.
+  * `'resume'`: the events already received are handled first. Then a durable cursor is moved to `trimmedTo` in a transaction of its own (never back), and the subscription goes on after `trimmedTo`. The removed events are never handled: the app was told which range it lost.
 * **Prefix subscriptions** deliver the events of every topic under a prefix. Events of topics the class can't open, because their path isn't known, arrive unopened (M4).
 
 ### 11.3 Consume
@@ -1445,7 +1448,7 @@ A client builds the document in this order:
    1. The node's versions are read, and the one whose sealed manifest hashes to `manifest` is read whole (its length checked against `size`) and imported.
    2. When no version matches, the row is read again: a compaction may have replaced the file between the two reads. If it now names another version, back to 1.
    3. When it names the same missing version, the client warns and goes on without the snapshot: the tail is read from the kept offset, or from the start of the log. That is slower, but complete.
-3. **The tail:** every event after the offset, read in order (`/v1/log/read`), each imported; the offset moves to each event read.
+3. **The tail:** every event after the offset, read in order (`/v1/log/read`), each imported; the offset moves to each event read. A `retained` error here means an admin's forced trim passed the document's hold (§20.5): edits were lost. The client warns and reads on after `trimmedTo`.
 4. **Live:** an `on` subscription after the offset (§11.2). Events at or before the offset are skipped, so a reconnection never imports twice (doing so would be harmless anyway).
 5. **The outbox** (below) is imported too: its updates may be newer than the kept snapshot.
 
@@ -1478,7 +1481,10 @@ The snapshot and the offset of the last imported event are written to `d ‖ nam
   * A client from before file rows loads a file row from its kept offset or the whole log, which is correct. If it compacts inline over a file row, the file's node stays behind: harmless, but its storage is not released.
 * **Why it is complete.** Every event up to the offset was imported, in order, before the snapshot was exported. A snapshot holding more (local edits not yet emitted) is harmless: they arrive again as events.
 * **Too large.** Only a snapshot larger than one file holds (fs.md §4.1) is too large. It keeps the old row; the client warns once and stops compacting that document, and `compact()` fails with `too_large`.
-* **The log.** Events covered by a snapshot stay in the log until log retention exists (TD-LOG-RETENTION).
+* **The hold.** The document's updates are the only copy of the edits its snapshot doesn't cover, so a retention hold (api.md §7.3, name `"zen/loro/hold"` padded with zeros to 16 bytes) keeps them:
+  * Each outbox send (§20.3) carries the hold at offset zero, holding every event, until the client knows a `$loro` row.
+  * The compaction transaction that writes the row at offset S moves the hold to S. Events up to S may then go under the topic's retention rule.
+  * A document whose compaction stopped (`too_large`) keeps its hold where it is, so its topic grows past the retention cap. Keeping the edits comes first.
 
 ### 20.6 Leakage
 
