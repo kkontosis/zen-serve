@@ -40,6 +40,15 @@ import {
   readAttachment,
   watchCards,
 } from '../src/kanban.js';
+import {
+  approve,
+  contentOrigin,
+  enableViewing,
+  hasIdentity,
+  isAdmin,
+  MOUNT,
+  pendingViewers,
+} from '../src/viewing.js';
 
 const params = new URLSearchParams(location.search);
 const boardId = params.get('board') ?? 'family';
@@ -62,6 +71,7 @@ const boardEl = h('div', { id: 'board' });
 const detailEl = h('aside', { id: 'detail' });
 const cursorsEl = h('p', { id: 'cursors' });
 const errorEl = h('p', { id: 'error', class: 'zen-error' });
+const viewingEl = h('section', { id: 'viewing' });
 const newTitle = h('input', { id: 'new-title', placeholder: 'a new card' });
 
 const fail = (e: unknown) => {
@@ -516,8 +526,88 @@ render(
   cursorsEl,
   errorEl,
   h('div', { id: 'layout' }, boardEl, detailEl),
+  viewingEl,
 );
+// ------------------------------------------------------------------ viewing
+
+// Looked up once, so a click opens the enrollment popup at once (a popup
+// must open while the click's user activation lasts).
+const content = await contentOrigin(ctx.session);
+const admin = await isAdmin(ctx.session);
+let viewingStatus = '';
+const code = h('input', { id: 'recovery-code', placeholder: 'recovery code', autocomplete: 'off' });
+
+/** The viewing section: the button, the code field if needed, and an admin's waiting viewers. */
+async function showViewing(): Promise<void> {
+  if (!content) return render(viewingEl);
+  const kept = await hasIdentity(ctx);
+  const waiting = admin ? await pendingViewers(db) : [];
+  render(
+    viewingEl,
+    h('h2', {}, 'Viewing'),
+    kept ? null : code,
+    h(
+      'button',
+      {
+        id: 'enable-viewing',
+        onclick: () => {
+          viewingStatus = 'enrolling…';
+          void (async () => {
+            try {
+              const r = await enableViewing(ctx, {
+                board,
+                content,
+                ...(code.value ? { code: code.value } : {}),
+              });
+              viewingStatus = r.pending
+                ? `viewer ${r.fp.slice(0, 16)} waits for an admin`
+                : `viewing is on: ${content}/${MOUNT}/`;
+            } catch (e) {
+              viewingStatus = message(e);
+            }
+            code.value = '';
+            await showViewing();
+          })();
+        },
+      },
+      'Enable viewing',
+    ),
+    h('p', { id: 'viewing-status' }, viewingStatus),
+    admin
+      ? h(
+          'ul',
+          { id: 'pending-viewers' },
+          waiting.map((v) =>
+            h(
+              'li',
+              { 'data-fp': v.fp },
+              `${v.user} · ${v.fp.slice(0, 16)} `,
+              h(
+                'button',
+                {
+                  class: 'approve',
+                  onclick: run(async () => {
+                    try {
+                      await approve(ctx, v, code.value || undefined);
+                      viewingStatus = `approved ${v.fp.slice(0, 16)}`;
+                    } catch (e) {
+                      viewingStatus = message(e);
+                    }
+                    code.value = '';
+                    await showViewing();
+                  }),
+                },
+                'Approve',
+              ),
+            ),
+          ),
+        )
+      : null,
+  );
+}
+
 await refresh();
+await showViewing();
 ready(ctx, {
   board,
   crdt,
@@ -527,4 +617,6 @@ ready(ctx, {
   text: () => text?.doc.getText('text').toString(),
   refresh,
   select,
+  showViewing,
+  content,
 });
