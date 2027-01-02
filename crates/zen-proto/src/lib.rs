@@ -52,6 +52,10 @@ pub struct ErrorBody {
     pub code: String,
     /// Human-readable message.
     pub message: String,
+    /// `retained`: the topic's `trimmed_to` (api.md §7.3).
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub trimmed_to: Option<Vec<u8>>,
 }
 
 /// An empty request or response body: `{}`.
@@ -1755,6 +1759,53 @@ pub struct Commit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", tsify(optional))]
     pub fence: Vec<Fence>,
+    /// Retention holds (api.md §7.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub holds: Vec<Hold>,
+}
+
+/// A retention hold of a commit (spec/api.md §6, §7.3): events up to
+/// `offset` may go; later ones are kept. No `offset` releases it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct Hold {
+    /// fs_id.
+    pub fs: u32,
+    /// Topic id.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub topic: Vec<u8>,
+    /// The hold's name (16 bytes).
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub name: Vec<u8>,
+    /// The offset up to which events may go; absent: release.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub offset: Option<Vec<u8>>,
+}
+
+/// A stored retention hold, as `retention/get` lists it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct HoldInfo {
+    /// The hold's name.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub name: Vec<u8>,
+    /// Its offset.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub offset: Vec<u8>,
 }
 
 /// A fence of a commit: the caller must hold the named lease with this
@@ -1880,6 +1931,161 @@ pub struct LogEvents {
     pub events: Vec<Event>,
     /// More events follow.
     pub more: bool,
+    /// The topic's `trimmed_to`: it reached at least this offset (api.md §7.3).
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub trimmed_to: Option<Vec<u8>>,
+}
+
+/// A retention rule (api.md §7.3): `{max_age_secs?, max_bytes?}`; an absent
+/// limit is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RetentionPolicy {
+    /// Keep events at most this long (on the commit-version clock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub max_age_secs: Option<u64>,
+    /// Keep at most this many bytes of the topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub max_bytes: Option<u64>,
+}
+
+/// `POST /v1/log/retention/set` request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RetentionSet {
+    /// fs_id.
+    pub fs: u32,
+    /// Topic id; absent with `admin` for the fs-wide rule.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub topic: Option<Vec<u8>>,
+    /// Set the admin rule rather than the member rule.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub admin: bool,
+    /// Age limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub max_age_secs: Option<u64>,
+    /// Size limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub max_bytes: Option<u64>,
+}
+
+/// `POST /v1/log/retention/get` request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct RetentionGet {
+    /// fs_id.
+    pub fs: u32,
+    /// Topic id.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub topic: Vec<u8>,
+}
+
+/// `POST /v1/log/retention/get` response: the effective rule and its layers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct Retention {
+    /// What the sweeper applies.
+    pub effective: RetentionPolicy,
+    /// The operator's forced caps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub forced: Option<RetentionPolicy>,
+    /// The operator's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub default: Option<RetentionPolicy>,
+    /// An admin's rule for the fs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub admin_fs: Option<RetentionPolicy>,
+    /// An admin's rule for the topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub admin_topic: Option<RetentionPolicy>,
+    /// A member's rule for the topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub member: Option<RetentionPolicy>,
+    /// The topic's bytes.
+    pub bytes: u64,
+    /// The newest removed event.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub trimmed_to: Option<Vec<u8>>,
+    /// The topic's retention holds.
+    #[serde(default)]
+    pub holds: Vec<HoldInfo>,
+}
+
+/// `POST /v1/log/trim` request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct Trim {
+    /// fs_id.
+    pub fs: u32,
+    /// Topic id.
+    #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array"))]
+    pub topic: Vec<u8>,
+    /// Remove every event below this offset; absent: by the effective rule.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub before: Option<Vec<u8>>,
+    /// Pass the consumer groups' floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", tsify(optional))]
+    pub force: bool,
+}
+
+/// `POST /v1/log/trim` response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(tsify::Tsify),
+    tsify(large_number_types_as_bigints)
+)]
+pub struct Trimmed {
+    /// Events removed.
+    pub trimmed: u64,
+    /// The topic's `trimmed_to` afterwards.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub trimmed_to: Option<Vec<u8>>,
+    /// Groups whose undelivered events a forced trim removed.
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array[]"))]
+    pub passed: Vec<ByteBuf>,
+    /// Holds whose events a forced trim removed.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array[]"))]
+    pub passed_holds: Vec<ByteBuf>,
 }
 
 // ---------------------------------------------------------------- consume
@@ -2232,6 +2438,10 @@ pub struct Cursor {
     #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
     pub low_watermark: Option<Vec<u8>>,
+    /// The topic's `trimmed_to` (api.md §7.3).
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+    pub trimmed_to: Option<Vec<u8>>,
 }
 
 /// `POST /v1/consume/dlq/list` request.
@@ -4246,6 +4456,10 @@ pub enum Frame {
         code: String,
         /// Message.
         message: String,
+        /// `retained`: the topic's `trimmed_to` (api.md §9).
+        #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", tsify(type = "Uint8Array", optional))]
+        trimmed_to: Option<Vec<u8>>,
     },
     /// Server: an input chunk of a held connection (api.md §14.10).
     SvcIn {

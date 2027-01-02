@@ -122,6 +122,7 @@ impl Sock {
                     id: None,
                     code: e.code.into(),
                     message: e.message.clone(),
+                    trimmed_to: None,
                 };
                 let _ = ws.send(Message::Binary(to_cbor(&f).into())).await;
                 ws_close(ws, WS_RESET).await;

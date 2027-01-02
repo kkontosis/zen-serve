@@ -23,6 +23,7 @@ pub async fn read_topic(
     max_bytes: usize,
 ) -> ApiResult<(Vec<(Offset, Event)>, bool)> {
     let mut t = store.begin(None).await?;
+    crate::retention::check_read(&mut t, fs, topic, after).await?;
     let prefix = match key {
         Some(k) => keys::lk_prefix(fs, topic, k),
         None => keys::log_prefix(fs, topic),
@@ -133,8 +134,13 @@ pub async fn read(
         st.cfg.limits.max_range_bytes as usize,
     )
     .await?;
+    let mut t = st.view.begin(None).await?;
+    let trimmed_to = crate::retention::trimmed_to(&mut t, req.fs, &req.topic)
+        .await?
+        .map(|o| o.to_vec());
     Ok(Cbor(LogEvents {
         events: events.into_iter().map(|(_, e)| e).collect(),
         more,
+        trimmed_to,
     }))
 }

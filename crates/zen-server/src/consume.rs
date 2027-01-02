@@ -814,9 +814,13 @@ pub async fn cursor(
             }
         }
     }
+    let trimmed_to = crate::retention::trimmed_to(&mut t, req.fs, &g.def.topic)
+        .await?
+        .map(|o| o.to_vec());
     Ok(Cbor(Cursor {
         cursor: cursor.to_vec(),
         low_watermark,
+        trimmed_to,
     }))
 }
 

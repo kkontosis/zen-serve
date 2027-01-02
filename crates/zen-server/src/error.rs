@@ -13,6 +13,8 @@ pub struct ApiError {
     pub code: &'static str,
     /// Message.
     pub message: String,
+    /// `retained`: the topic's `trimmed_to` (api.md §7.3).
+    pub trimmed_to: Option<Vec<u8>>,
 }
 
 impl ApiError {
@@ -22,7 +24,20 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            trimmed_to: None,
         }
+    }
+}
+
+/// `retained` (410): a read after an offset below the topic's `trimmed_to`.
+pub fn retained(trimmed_to: &[u8; 12]) -> ApiError {
+    ApiError {
+        trimmed_to: Some(trimmed_to.to_vec()),
+        ..ApiError::new(
+            StatusCode::GONE,
+            "retained",
+            "retention removed events after this offset",
+        )
     }
 }
 
@@ -90,6 +105,7 @@ impl IntoResponse for ApiError {
         let body = to_cbor(&ErrorBody {
             code: self.code.into(),
             message: self.message,
+            trimmed_to: self.trimmed_to,
         });
         (self.status, [(header::CONTENT_TYPE, CBOR)], body).into_response()
     }
