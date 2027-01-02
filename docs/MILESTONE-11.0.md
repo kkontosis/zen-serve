@@ -195,6 +195,7 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
     * A forced trim names the holds it passed in their own field, `passed_holds`, not as prefixed names in `passed`.
     * The second node runs inside `tests/retention.rs` (on FoundationDB) rather than in `multinode.rs`.
   * **Checks:** `cargo test --all`, workspace clippy with `-D warnings` and fmt; `npm run build:wasm` and `npm run check`; `npm run build`; the whole vitest suite (795 passed, 25 skipped); Playwright's smoke, apps and sw projects (32, the bench skipped).
+  * **PR:** [kkontosis/zen-serve#102](https://github.com/kkontosis/zen-serve/pull/102). CI green on both runs of 477bd7d at the first attempt (push 53322733263, pull_request 53322769479). Merged as 71ff74e.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
