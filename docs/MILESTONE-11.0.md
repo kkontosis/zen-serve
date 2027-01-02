@@ -120,6 +120,7 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **The fix:** `racing` runs its moves in an `AsyncLocalStorage` context; only transactions started inside it count and wait at the gate. Others pass through, each noted in the assertion's message with its call site, and a retry outside the race is marked so.
   * **Controls:** a stray `a.transaction` from a timer scheduled outside the race passes with the fix and fails with the old count-everything helper (`[2, 2]`, the CI failure's shape); `moveCard` reading the card outside its transaction fails the `[1, 2]` assertion (`[2, 4]`).
   * **Checks:** the kanban suite passed 10 of 10 runs locally, 4 of them under CPU load; `npm run check`.
+  * **CI green on both runs of 0a8637d** (push 53244062259, pull_request 53244080275), first attempt each. **Merged** as PR #100 (1d38f60). Next: step 11.0.4b.
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
