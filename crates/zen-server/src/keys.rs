@@ -82,6 +82,46 @@ pub fn gl_prefix(fs: u32) -> Key {
     Key::new().str("gl").int(fs.into())
 }
 
+/// `("tb", fs)`: the topics' byte counters.
+pub fn topic_bytes_prefix(fs: u32) -> Key {
+    Key::new().str("tb").int(fs.into())
+}
+
+/// A topic's bytes (retention, api.md §7.3).
+pub fn topic_bytes(fs: u32, topic: &[u8]) -> Vec<u8> {
+    topic_bytes_prefix(fs).bytes(topic).finish()
+}
+
+/// A member's retention rule for a topic.
+pub fn retention_member(fs: u32, topic: &[u8]) -> Vec<u8> {
+    Key::new().str("rt").int(fs.into()).bytes(topic).finish()
+}
+
+/// An admin's retention rule for a topic.
+pub fn retention_admin(fs: u32, topic: &[u8]) -> Vec<u8> {
+    Key::new().str("ra").int(fs.into()).bytes(topic).finish()
+}
+
+/// An admin's retention rule for an fs.
+pub fn retention_admin_fs(fs: u32) -> Vec<u8> {
+    Key::new().str("raf").int(fs.into()).finish()
+}
+
+/// A topic's retention holds (api.md §7.3).
+pub fn hold_prefix(fs: u32, topic: &[u8]) -> Key {
+    Key::new().str("rh").int(fs.into()).bytes(topic)
+}
+
+/// One retention hold.
+pub fn hold(fs: u32, topic: &[u8], name: &[u8]) -> Vec<u8> {
+    hold_prefix(fs, topic).bytes(name).finish()
+}
+
+/// A topic's `trimmed_to`: the newest event retention removed.
+pub fn trimmed_to(fs: u32, topic: &[u8]) -> Vec<u8> {
+    Key::new().str("rf").int(fs.into()).bytes(topic).finish()
+}
+
 /// fs-wide log head.
 pub fn fs_head(fs: u32) -> Vec<u8> {
     Key::new().str("gh").int(fs.into()).finish()

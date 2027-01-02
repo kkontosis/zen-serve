@@ -631,7 +631,8 @@ export class Transaction {
       !x.chunks?.length &&
       !x.pages?.length &&
       !x.crdt_ops?.length &&
-      !x.svc?.length
+      !x.svc?.length &&
+      !x.holds?.length
     );
   }
 }

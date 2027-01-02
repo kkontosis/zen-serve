@@ -30,6 +30,11 @@ export type StreamTarget =
       /** A topic (itself and its descendants), or a raw topic-id prefix; absent or empty = the whole fs. */
       prefix?: Topic | Uint8Array;
       /**
+       * Instead of `prefix`: exactly one topic, by its raw id. Unlike a
+       * prefix, the server reports retention on it (410 `retained`).
+       */
+      id?: Uint8Array;
+      /**
        * Topics whose events to decrypt. Topic ids can't be reversed into
        * paths, so events of other topics arrive unopened. A `Topic` prefix
        * is included.
@@ -402,7 +407,13 @@ export class Stream {
         return;
       }
       case 'err': {
-        const e = new ZenError(0, f.code, f.message);
+        const e = new ZenError(
+          f.code === 'retained' ? 410 : 0,
+          f.code,
+          f.message,
+          undefined,
+          f.trimmed_to,
+        );
         const s = f.id !== undefined ? this.subs.get(f.id) : undefined;
         if (!s) {
           this.report(e);
@@ -501,6 +512,7 @@ export class Stream {
       return { fs: target.fs.id, target: { topic: target.id }, topics };
     }
     for (const t of target.topics ?? []) topics.set(hex(t.id), t);
+    if (target.id) return { fs: target.fs.id, target: { topic: target.id }, topics };
     let prefix: Uint8Array = new Uint8Array(0);
     if (target.prefix instanceof Uint8Array) {
       prefix = target.prefix;

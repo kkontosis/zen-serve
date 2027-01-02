@@ -7,7 +7,7 @@ import { isCode, ZenError } from './errors.js';
 import { Integrity, IntegrityError, type IntegrityOptions } from './integrity.js';
 import { Kv, type Transaction, type TxnOptions, transaction } from './kv.js';
 import type { SealedStore } from './local/sealed.js';
-import { Topic } from './log.js';
+import { type RetentionRule, setRetention, Topic } from './log.js';
 import type { Argon2, Session } from './session.js';
 import { Service } from './svc.js';
 import { Tree, type TreeOptions } from './tree.js';
@@ -549,6 +549,16 @@ export class UnlockedFs {
   /** A topic by path (`log.ts`). */
   topic(...path: (string | Uint8Array)[]): Topic {
     return new Topic(this, path);
+  }
+
+  /**
+   * Set the admin's retention rule for the whole fs (admins only,
+   * spec/api.md §7.3): it replaces the server's default on every topic
+   * without an admin rule of its own, up to the forced caps. Neither limit
+   * clears it.
+   */
+  async setRetention(rule: RetentionRule): Promise<void> {
+    await setRetention(this.session, this.id, undefined, rule, true);
   }
 
   /** A relayed service by its topic path, e.g. `service('svc', 'echo')` (`svc.ts`). */

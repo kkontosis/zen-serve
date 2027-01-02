@@ -74,6 +74,9 @@ pub struct AppState {
         Mutex<Option<Arc<zen_core::opaque::opaque_ke::ServerSetup<zen_core::opaque::Suite>>>>,
     /// Relayed services: this node's relay (spec/svc.md).
     pub svc: crate::svc::Svc,
+    /// Where this node's retention sweep resumes, per fs: the last `tb` key
+    /// it looked at (`retention::sweep`).
+    pub retention_pos: Mutex<HashMap<u32, Vec<u8>>>,
 }
 
 /// Shared handle.
@@ -112,6 +115,7 @@ impl AppState {
             )),
             params_key: Mutex::new(None),
             opaque_setup: Mutex::new(None),
+            retention_pos: Mutex::new(HashMap::new()),
             svc: crate::svc::Svc::new(&cfg),
             eph: EphHub::new(
                 store.clone(),

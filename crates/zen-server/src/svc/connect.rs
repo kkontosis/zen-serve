@@ -127,6 +127,7 @@ async fn refuse(mut ws: WebSocket, e: &ApiError) {
         id: None,
         code: e.code.into(),
         message: e.message.clone(),
+        trimmed_to: None,
     };
     let _ = ws.send(Message::Binary(to_cbor(&f).into())).await;
     let _ = ws

@@ -41,6 +41,7 @@ fn err_frame(id: Option<u32>, e: &ApiError) -> Frame {
         id,
         code: e.code.into(),
         message: e.message.clone(),
+        trimmed_to: e.trimmed_to.clone(),
     }
 }
 

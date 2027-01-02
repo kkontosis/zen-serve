@@ -294,6 +294,13 @@ export interface OnOptions {
    * subscription stops). Default: the database's `warn`.
    */
   onError?: (e: unknown, msg?: Message) => void;
+  /**
+   * When the subscription is behind the topic's `trimmedTo` (retention,
+   * §11.2): `onError` gets the `retained` error, then `'stop'` (default)
+   * stops, and `'resume'` moves a durable cursor to `trimmedTo` and goes on
+   * after it. The removed events are never handled.
+   */
+  onRetained?: 'stop' | 'resume';
 }
 
 /** A plain handler gets the message; a durable one (`cursor`) also its transaction. */
@@ -335,6 +342,10 @@ export class OnSubscription {
       const row = await this.db.table('$cursors').get([this.db.device, this.opts.cursor]);
       if (row?.offset instanceof Uint8Array) after = row.offset;
     }
+    await this.subscribe(after);
+  }
+
+  private async subscribe(after: Uint8Array | undefined): Promise<void> {
     const t = this.target;
     const st: StreamTarget = isTopic(t)
       ? t
@@ -347,10 +358,43 @@ export class OnSubscription {
         this.pump();
       },
       onError: (e) => {
-        if (!this.stopped) this.report(e);
+        if (this.stopped) return;
+        this.report(e);
+        if (this.opts.onRetained === 'resume' && isCode(e, 'retained') && e.trimmedTo) {
+          void this.resume(e.trimmedTo).catch((err) => {
+            if (this.stopped) return;
+            this.stopped = true;
+            this.report(err);
+          });
+          return;
+        }
         this.stopped = true;
       },
     });
+  }
+
+  /** Go on after `trimmedTo`: the events received first, then the cursor moved, then a new subscription. */
+  private async resume(trimmedTo: Uint8Array): Promise<void> {
+    void this.sub?.close().catch(() => {});
+    this.sub = undefined;
+    while (this.running) await this.idle;
+    if (this.stopped) return;
+    const name = this.opts.cursor;
+    if (name !== undefined) {
+      const path = pathBytes(isTopic(this.target) ? this.target : this.target.prefix);
+      await this.db.transaction(async (tx) => {
+        const cursors = tx.table('$cursors');
+        const cur = await cursors.get([this.db.device, name]);
+        const from = cur?.offset instanceof Uint8Array ? cur.offset : undefined;
+        if (from && bytes.compare(from, trimmedTo) >= 0) return;
+        await cursors.put({ device: this.db.device, name, topic: path, offset: trimmedTo });
+      }, this.opts.txn);
+    }
+    if (this.stopped) return;
+    // A stream behind `trimmedTo` received nothing after it: go on from there.
+    await this.subscribe(trimmedTo);
+    // Closed while subscribing: `close` saw no subscription to stop.
+    if (this.stopped as boolean) await (this.sub as SourceSub | undefined)?.close();
   }
 
   /** Whether the subscription still runs. */

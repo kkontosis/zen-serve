@@ -73,6 +73,7 @@ pub(crate) async fn run(
                 id: Some(id),
                 code: e.code.into(),
                 message: e.message,
+                trimmed_to: None,
             })
             .await;
     }

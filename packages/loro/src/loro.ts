@@ -5,6 +5,7 @@
 // edited offline.
 import {
   bytes,
+  isCode,
   type PendingOp,
   ROOT,
   type SealedStore,
@@ -83,6 +84,13 @@ const isGone = (e: unknown) =>
   e instanceof ZenError && (e.status === 404 || e.code === 'not_found');
 
 const ZERO12 = new Uint8Array(12);
+
+/** The document's retention hold (§20.5): `"zen/loro/hold"`, zero-padded to 16 bytes. */
+export const LORO_HOLD = (() => {
+  const b = new Uint8Array(16);
+  b.set(bytes.utf8('zen/loro/hold'));
+  return b;
+})();
 /** At most this many bytes of updates per emit transaction. */
 const BATCH_BYTES = 256 * 1024;
 const backoff = (i: number) => Math.min(250 * 2 ** i, 30_000);
@@ -304,9 +312,19 @@ export class LoroHandle {
       this.later('keep');
     }
     if (newer(off, this.snapOffset)) this.snapOffset = off;
-    for await (const e of this.topic.read(this.offset ? { after: this.offset } : {})) {
-      if (this.closed) return;
-      await this.imported(e, await this.open(e));
+    for (;;) {
+      try {
+        for await (const e of this.topic.read(this.offset ? { after: this.offset } : {})) {
+          if (this.closed) return;
+          await this.imported(e, await this.open(e));
+        }
+        break;
+      } catch (e) {
+        // An admin's forced trim passed the hold: those edits are gone.
+        if (!(e instanceof ZenError && isCode(e, 'retained') && e.trimmedTo)) throw e;
+        this.db.warn(`loro ${this.name}: edits were lost: the log was trimmed past the snapshot`);
+        this.offset = e.trimmedTo;
+      }
     }
     if (this.closed) return;
     this.sub = await this.db.on(this.topic, (m) => this.imported(m, m), {
@@ -472,6 +490,8 @@ export class LoroHandle {
               undefined,
             );
           }
+          // Until a snapshot is known, hold every event: they are the only copy.
+          if (!this.snapOffset) this.hold(tx, ZERO12);
         });
       } catch (e) {
         if (this.closed) return;
@@ -631,8 +651,14 @@ export class LoroHandle {
       const f = fileOf(row);
       if (f) await this.removeIn(tx, f);
       await t.put({ name: this.name, offset, snapshot });
+      this.hold(tx, offset);
       return offset;
     });
+  }
+
+  /** Move the document's retention hold to `offset` (§20.5): events after it are kept. */
+  private hold(tx: DbTransaction, offset: Uint8Array): void {
+    if (this.db.features.includes('retention')) this.topic.holdIn(tx.raw, LORO_HOLD, offset);
   }
 
   /** Remove a snapshot file's node in a transaction (read first, so the move sorts after its creation). */
@@ -690,6 +716,7 @@ export class LoroHandle {
           }
           const file: SnapshotFile = { tree: tree.id, node, manifest, size: snapshot.length };
           await t.put({ name: this.name, offset, file: { ...file } });
+          this.hold(tx, offset);
           return { at: offset };
         });
         if (!('again' in r)) return r.at;

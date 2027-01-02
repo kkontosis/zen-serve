@@ -7,6 +7,7 @@ import type {
   GroupDef,
   Mode,
   OnPoison,
+  RetentionPolicy,
   Start,
   TopicKeys,
   Delivery as WireDelivery,
@@ -41,6 +42,71 @@ export interface AppendOptions {
   key?: Uint8Array | string;
   /** The causing event's id, e.g. the offset of the event being processed. */
   causation?: Uint8Array;
+}
+
+/**
+ * A retention rule (spec/api.md §7.3): keep events at most `maxAgeSecs`
+ * (on the server's commit clock), and at most `maxBytes` of the topic. An
+ * absent limit is none.
+ */
+export interface RetentionRule {
+  maxAgeSecs?: number;
+  maxBytes?: number;
+}
+
+/** A topic's retention (`Topic.retention`). */
+export interface RetentionInfo {
+  /** What the server applies: per limit, the strictest of the layers. */
+  effective: RetentionRule;
+  /** The operator's forced caps. */
+  forced?: RetentionRule;
+  /** The operator's default, for topics no admin rule covers. */
+  default?: RetentionRule;
+  /** An admin's rule for the fs. */
+  adminFs?: RetentionRule;
+  /** An admin's rule for this topic. */
+  adminTopic?: RetentionRule;
+  /** A member's rule for this topic. */
+  member?: RetentionRule;
+  /** The topic's bytes, as retention counts them. */
+  bytes: number;
+  /** The newest event retention removed. */
+  trimmedTo?: Uint8Array;
+  /** The topic's retention holds (`holdIn`): events after each `offset` are kept. */
+  holds: { name: Uint8Array; offset: Uint8Array }[];
+}
+
+/** `n` days, in seconds: `{ maxAgeSecs: days(30) }`. */
+export const days = (n: number): number => n * 86_400;
+
+const ruleOf = (p: RetentionPolicy): RetentionRule => ({
+  ...(p.max_age_secs !== undefined ? { maxAgeSecs: Number(p.max_age_secs) } : {}),
+  ...(p.max_bytes !== undefined ? { maxBytes: Number(p.max_bytes) } : {}),
+});
+
+/** @internal `/v1/log/retention/set`; `topic` absent: the admin's fs rule. */
+export async function setRetention(
+  session: Session,
+  fs: number,
+  topic: Uint8Array | undefined,
+  rule: RetentionRule,
+  admin: boolean,
+): Promise<void> {
+  const whole = (n: number | undefined, what: string) => {
+    if (n === undefined) return undefined;
+    if (!Number.isSafeInteger(n) || n < 1)
+      throw new TypeError(`${what} must be a positive integer`);
+    return BigInt(n);
+  };
+  const age = whole(rule.maxAgeSecs, 'maxAgeSecs');
+  const bytes = whole(rule.maxBytes, 'maxBytes');
+  await session.call('/v1/log/retention/set', zw.encodeRetentionSet, zw.decodeEmpty, {
+    fs,
+    ...(topic ? { topic } : {}),
+    ...(admin ? { admin: true } : {}),
+    ...(age !== undefined ? { max_age_secs: age } : {}),
+    ...(bytes !== undefined ? { max_bytes: bytes } : {}),
+  });
 }
 
 /** Options of `Topic.read`. */
@@ -154,9 +220,12 @@ export class ChainCheck {
    * §14.4): it must reach the pinned head, and each pinned chain it saw its
    * pinned `dseq`. `after` is where it started.
    */
-  end(after: Uint8Array | undefined): void {
+  end(after: Uint8Array | undefined, trimmedTo?: Uint8Array): void {
     const pin = this.integrity.topicPin(this.topic.id);
-    const reached = this.lastOffset ?? after;
+    let reached = this.lastOffset ?? after;
+    // The server's statement that retention removed events up to here: the
+    // topic reached it (formats.md §14.4).
+    if (trimmedTo && (!reached || compare(trimmedTo, reached) > 0)) reached = trimmedTo;
     if (pin?.head && (!reached || compare(reached, pin.head) < 0)) {
       this.alarm('rollback', 'the topic ends before its pinned head');
     }
@@ -406,6 +475,19 @@ export class Topic {
   }
 
   /**
+   * A retention hold (api.md §7.3) in `tx`: events up to `offset` may go,
+   * later ones are kept, whatever the topic's rule. A hold only moves
+   * forward; `null` releases it. `name` is 16 bytes, at most 16 holds a
+   * topic. Needs topic `append`.
+   */
+  holdIn(tx: Transaction, name: Uint8Array, offset: Uint8Array | null): void {
+    if (name.length !== 16) throw new TypeError('a hold name is 16 bytes');
+    if (offset && offset.length !== 12) throw new TypeError('an offset is 12 bytes');
+    tx.extra.holds ??= [];
+    tx.extra.holds.push({ fs: this.fs.id, topic: this.id, name, ...(offset ? { offset } : {}) });
+  }
+
+  /**
    * The events after `after` (all, or one key's), decrypted, paging as
    * needed. With integrity attached, chains are checked, and a read without
    * `key` and `limit` that reaches the end must reach the topic's pins
@@ -416,6 +498,7 @@ export class Topic {
     const check = this.integrity ? this.chainCheck(keyToken !== undefined) : undefined;
     let after = opts.after;
     let left = opts.limit ?? Number.POSITIVE_INFINITY;
+    let trimmedTo: Uint8Array | undefined;
     while (left > 0) {
       const r = await this.fs.session.call('/v1/log/read', zw.encodeLogRead, zw.decodeLogEvents, {
         fs: this.fs.id,
@@ -424,13 +507,14 @@ export class Topic {
         ...(keyToken ? { key_token: keyToken } : {}),
         ...(Number.isFinite(left) ? { limit: left } : {}),
       });
+      trimmedTo = r.trimmed_to ?? trimmedTo;
       for (const e of r.events) {
         yield this.decode(e, check);
         left--;
       }
       const last = r.events.at(-1);
       if (!r.more || !last) {
-        if (check && !check.filtered && opts.limit === undefined) check.end(opts.after);
+        if (check && !check.filtered && opts.limit === undefined) check.end(opts.after, trimmedTo);
         return;
       }
       after = last.offset;
@@ -448,12 +532,20 @@ export class Topic {
     const head = integrity?.topicPin(this.id)?.head;
     if (!integrity || !head) return;
     const before = offsetBefore(head);
-    const r = await this.fs.session.call('/v1/log/read', zw.encodeLogRead, zw.decodeLogEvents, {
-      fs: this.fs.id,
-      topic: this.id,
-      ...(before ? { after: before } : {}),
-      limit: 1,
-    });
+    let r: Awaited<ReturnType<typeof zw.decodeLogEvents>>;
+    try {
+      r = await this.fs.session.call('/v1/log/read', zw.encodeLogRead, zw.decodeLogEvents, {
+        fs: this.fs.id,
+        topic: this.id,
+        ...(before ? { after: before } : {}),
+        limit: 1,
+      });
+    } catch (e) {
+      // Retention removed the pinned head: the server says the topic got
+      // at least past it (formats.md §14.4).
+      if (isCode(e, 'retained') && e.trimmedTo && compare(e.trimmedTo, head) >= 0) return;
+      throw e;
+    }
     const e = r.events[0];
     if (!e || !equal(e.offset, head)) {
       throw integrity.raise({
@@ -491,6 +583,63 @@ export class Topic {
       wire,
     );
     return new Consumer(this, wire.group, def.mode);
+  }
+
+  /**
+   * Set this topic's retention rule (spec/api.md §7.3): the member rule,
+   * which needs `append` and can only be stricter than the default and the
+   * forced caps; or, with `admin`, the admin rule, which may raise the
+   * default. Neither limit clears the rule.
+   */
+  async setRetention(rule: RetentionRule, opts: { admin?: boolean } = {}): Promise<void> {
+    await setRetention(this.fs.session, this.fs.id, this.id, rule, opts.admin ?? false);
+  }
+
+  /** This topic's retention: the effective rule, its layers, its bytes and `trimmedTo`. */
+  async retention(): Promise<RetentionInfo> {
+    const r = await this.fs.session.call(
+      '/v1/log/retention/get',
+      zw.encodeRetentionGet,
+      zw.decodeRetention,
+      { fs: this.fs.id, topic: this.id },
+    );
+    return {
+      effective: ruleOf(r.effective),
+      ...(r.forced ? { forced: ruleOf(r.forced) } : {}),
+      ...(r.default ? { default: ruleOf(r.default) } : {}),
+      ...(r.admin_fs ? { adminFs: ruleOf(r.admin_fs) } : {}),
+      ...(r.admin_topic ? { adminTopic: ruleOf(r.admin_topic) } : {}),
+      ...(r.member ? { member: ruleOf(r.member) } : {}),
+      bytes: Number(r.bytes),
+      ...(r.trimmed_to ? { trimmedTo: r.trimmed_to } : {}),
+      holds: (r.holds ?? []).map((h) => ({ name: h.name, offset: h.offset })),
+    };
+  }
+
+  /**
+   * Trim now (admins only): every event before `before`, or what the
+   * effective rule removes. Without `force` it stops at what a consumer
+   * group hasn't committed or a hold keeps; with it, `passed` names the
+   * groups that lost undelivered events and `passedHolds` the holds.
+   */
+  async trim(opts: { before?: Uint8Array; force?: boolean } = {}): Promise<{
+    trimmed: number;
+    trimmedTo?: Uint8Array;
+    passed: Uint8Array[];
+    passedHolds: Uint8Array[];
+  }> {
+    const r = await this.fs.session.call('/v1/log/trim', zw.encodeTrim, zw.decodeTrimmed, {
+      fs: this.fs.id,
+      topic: this.id,
+      ...(opts.before ? { before: opts.before } : {}),
+      ...(opts.force ? { force: true } : {}),
+    });
+    return {
+      trimmed: Number(r.trimmed),
+      ...(r.trimmed_to ? { trimmedTo: r.trimmed_to } : {}),
+      passed: r.passed,
+      passedHolds: r.passed_holds ?? [],
+    };
   }
 
   /** A leader election on this topic: a `sequential` group whose lease is the leadership (§8.2). */

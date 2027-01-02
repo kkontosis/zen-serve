@@ -257,6 +257,11 @@ await db.on({ prefix: db.topic('shop'), topics: [orders, payments] }, …);
 * **Where it starts:** `after` an offset; else, for a durable subscription, after its stored cursor; else at `start`: `now` (default, new events only) or `earliest` (the topic's whole history).
 * **Durable (`cursor`):** the handler runs in a transaction that advances a `$cursors` row, so its database effects happen exactly once per device and cursor name. `batch` events share a transaction. A throw stops the subscription (`sub.active`); a restart retries from the cursor.
 * **A dropped connection** resumes from the last offset received: nothing missed, nothing repeated.
+* **Retention** (api.md §7.3; the server's default keeps 1 GiB a topic). An `on` subscription isn't a consumer group, so retention doesn't wait for it: one that starts, or resumes, behind the topic's `trimmedTo` gets the error `retained` (`isCode(e, 'retained')`, with `e.trimmedTo`) through `onError`. Then, by `onRetained`:
+  * `'stop'` (default): `sub.active` turns false. A restart gets the same error.
+  * `'resume'`: the events received are handled, a durable cursor moves to `trimmedTo`, and the subscription goes on after it. The removed events are never handled.
+
+  A device that must not lose events while offline needs a consumer group (§12), which retention waits for, or a retention rule long enough for its absences. Through another tab's stream (§8) it works the same: the owner subscribes to the exact topic, which the server reports retention on.
 
 ## 12. Consumers
 
@@ -475,5 +480,5 @@ await card.close();
 * **Limits.**
   * A snapshot larger than half of `max_commit_bytes` (or `fileBytes`) goes to a zen-fs file, in a tree of the document's own: it is uploaded first (under an upload session when the server has them), then one commit writes the file's new version (replacing the old one) and the `$loro` row, which names the version by its sealed manifest's hash. A load reads that version whole; if a newer compaction replaced it meanwhile, it reads the row again. Only a snapshot past what a file holds is too large: it keeps the stored snapshot, warns once and stops compacting that document, and `compact()` fails with `too_large`. A 31 MiB snapshot compacts to a file in about 0.6 s and loads from it in about 0.3 s (STATS.md §7.5).
   * A single update too large for a commit (a very large paste) can't be sent: it is dropped with a warning.
-  * Events stay in the log after a snapshot covers them (TD-LOG-RETENTION).
+* **Retention.** A document's updates are the only copy of what its snapshot doesn't cover yet, so a retention hold keeps them (api.md §7.3): from the first edit, then moved by each compaction to the snapshot's offset. Only events the snapshot covers go, under the topic's rule. A document that stops compacting (`too_large`) keeps all its updates, so its topic can grow past the retention cap. An admin's forced trim can pass the hold: a load then warns that edits were lost and goes on.
 * **Tabs.** Each tab has its own `LoroDoc` and sends its own edits; live events reach other tabs through the owner's stream (§9.2), and only the owner compacts.

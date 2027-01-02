@@ -77,6 +77,7 @@ fn validate(st: &Shared, caller: &Caller, req: &Commit) -> ApiResult<()> {
         + req.append.len()
         + req.consume.len()
         + req.fence.len()
+        + req.holds.len()
         + req.svc.iter().map(|s| 1 + s.out.len()).sum::<usize>();
     if ops > l.max_commit_ops as usize {
         return Err(too_large("too many operations"));
@@ -134,6 +135,12 @@ fn validate(st: &Shared, caller: &Caller, req: &Commit) -> ApiResult<()> {
             return Err(too_large("envelope too large"));
         }
         bytes += a.envelope.len() + a.topic.len();
+    }
+    for h in &req.holds {
+        st.check_fs(h.fs)?;
+        check_topic(&h.topic)?;
+        caller.require_topic(h.fs, &h.topic, R_APPEND)?;
+        crate::retention::check_hold(h)?;
     }
     for c in &req.consume {
         st.check_fs(c.fs)?;
@@ -389,7 +396,9 @@ pub async fn execute(
             t.set_versionstamped_key(&p, &s, topic);
             t.set_versionstamped_value(&keys::topic_head(fs, topic), &[], &ix);
             t.set_versionstamped_value(&keys::fs_head(fs), &[], &ix);
-            delta.entry(fs).or_default().0 += (a.envelope.len() + topic.len()) as i64;
+            let size = (a.envelope.len() + topic.len()) as i64;
+            delta.entry(fs).or_default().0 += size;
+            t.atomic_add(&keys::topic_bytes(fs, topic), size);
             for g in topic_groups(&mut t, &mut groups, fs, topic).await? {
                 match (g, key) {
                     (Indexing::PerKey(g), Some(k)) => {
@@ -416,6 +425,9 @@ pub async fn execute(
                     }
                 }
             }
+        }
+        for h in &req.holds {
+            crate::retention::apply_hold(&mut t, h).await?;
         }
         let mut eng = crate::tree::Engine::new(st, caller.device);
         if let Some(u) = &req.upload {

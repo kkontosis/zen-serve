@@ -32,6 +32,7 @@ pub mod passkey;
 pub mod password;
 pub mod quota;
 pub mod recovery;
+pub mod retention;
 pub mod scope;
 pub mod share;
 pub mod state;
@@ -94,6 +95,7 @@ async fn info(State(st): State<Shared>) -> Cbor<Info> {
             "signed_header",
             "lease",
             "devices",
+            "retention",
         ]
         .map(String::from)
         .to_vec(),
@@ -306,6 +308,9 @@ pub fn router(st: Shared) -> Router {
         .route("/v1/commit", post(commit::commit))
         .route("/v1/log/append", post(commit::append))
         .route("/v1/log/read", post(log::read))
+        .route("/v1/log/retention/set", post(retention::set))
+        .route("/v1/log/retention/get", post(retention::get))
+        .route("/v1/log/trim", post(retention::trim))
         .route("/v1/consume/groups", post(consume::create_group))
         .route("/v1/consume/lease", post(consume::lease))
         .route("/v1/consume/release", post(consume::release))
@@ -443,6 +448,10 @@ pub async fn sweep_once(st: &Shared) -> error::ApiResult<()> {
         st.eph.sweep(f.id, cutoff).await?;
     }
     svc::sweep(st, now).await?;
+    let n = retention::sweep(st, now).await?;
+    if n > 0 {
+        tracing::debug!(removed = n, "events past their retention");
+    }
     Ok(())
 }
 

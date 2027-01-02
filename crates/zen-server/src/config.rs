@@ -59,6 +59,9 @@ pub struct Config {
     /// Limits.
     #[serde(default)]
     pub limits: LimitsConfig,
+    /// Log retention (operations.md §10, api.md §7.3).
+    #[serde(default)]
+    pub retention: RetentionConfig,
     /// Storage backend.
     #[serde(default)]
     pub storage: StorageConfig,
@@ -466,6 +469,98 @@ pub fn parse_hex(s: &str) -> Option<Vec<u8>> {
 /// entry's key.
 pub const EPH_MSG_OVERHEAD: u64 = 256;
 
+/// `[retention]` (operations.md §10): the forced caps and the default of
+/// the retention layers (api.md §7.3). Sizes are bytes, ages seconds.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RetentionConfig {
+    /// Forced: binds every topic, admins included.
+    #[serde(deserialize_with = "de_age")]
+    pub max_age: Option<u64>,
+    /// Forced: binds every topic, admins included.
+    #[serde(deserialize_with = "de_size")]
+    pub max_bytes: Option<u64>,
+    /// For topics no admin rule covers.
+    #[serde(deserialize_with = "de_age")]
+    pub default_max_age: Option<u64>,
+    /// For topics no admin rule covers.
+    #[serde(deserialize_with = "de_size")]
+    pub default_max_bytes: Option<u64>,
+}
+
+impl Default for RetentionConfig {
+    fn default() -> Self {
+        RetentionConfig {
+            max_age: None,
+            max_bytes: None,
+            default_max_age: None,
+            default_max_bytes: Some(1 << 30),
+        }
+    }
+}
+
+/// A number, or a string with one of `units` (`(suffix, multiplier)`);
+/// `"none"` is no limit.
+fn parse_unit(v: &toml::Value, units: &[(&str, u64)], what: &str) -> Result<Option<u64>, String> {
+    let n = match v {
+        toml::Value::Integer(n) => u64::try_from(*n).map_err(|_| format!("negative {what}"))?,
+        toml::Value::String(t) if t.trim() == "none" => return Ok(None),
+        toml::Value::String(t) => {
+            let t = t.trim();
+            let (num, mul) = units
+                .iter()
+                .find_map(|(u, m)| t.strip_suffix(u).map(|n| (n.trim(), *m)))
+                .unwrap_or((t, 1));
+            num.parse::<u64>()
+                .ok()
+                .and_then(|n| n.checked_mul(mul))
+                .ok_or_else(|| format!("bad {what} {t:?}"))?
+        }
+        _ => return Err(format!("{what} must be a number or a string")),
+    };
+    if n == 0 {
+        return Err(format!(
+            "a {what} of 0 is refused: use \"none\" for no limit"
+        ));
+    }
+    Ok(Some(n))
+}
+
+/// Parse a retention age: seconds, or `"30d"`, `"12h"`, `"15m"`, `"90s"`,
+/// or `"none"`.
+pub fn parse_age(v: &toml::Value) -> Result<Option<u64>, String> {
+    parse_unit(
+        v,
+        &[("d", 86_400), ("h", 3_600), ("m", 60), ("s", 1)],
+        "age",
+    )
+}
+
+/// Parse a retention size: bytes, or `"1GiB"`, `"512MiB"`, `"64KiB"`,
+/// `"1TiB"`, or `"none"`.
+pub fn parse_size(v: &toml::Value) -> Result<Option<u64>, String> {
+    parse_unit(
+        v,
+        &[
+            ("TiB", 1 << 40),
+            ("GiB", 1 << 30),
+            ("MiB", 1 << 20),
+            ("KiB", 1 << 10),
+        ],
+        "size",
+    )
+}
+
+fn de_age<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    parse_age(&v).map_err(serde::de::Error::custom)
+}
+
+fn de_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    parse_size(&v).map_err(serde::de::Error::custom)
+}
+
 /// Server limits.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -618,6 +713,7 @@ impl Config {
             tls: None,
             auth: AuthConfig::default(),
             limits: LimitsConfig::default(),
+            retention: RetentionConfig::default(),
             storage: StorageConfig::default(),
             fdb: FdbConfig::default(),
             backup: BackupConfig::default(),
@@ -870,6 +966,61 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{name} with its service: {e}"));
             let modes: Vec<_> = c.service.iter().map(|s| s.mode).collect();
             assert_eq!(modes, [SvcMode::Tcp, SvcMode::TcpAuth]);
+        }
+    }
+
+    #[test]
+    fn retention_sizes_and_ages() {
+        let base = "data_dir = \"/tmp/x\"\n";
+        let c = Config::from_toml(base).unwrap();
+        assert_eq!(
+            c.retention.default_max_bytes,
+            Some(1 << 30),
+            "the shipped default"
+        );
+        assert_eq!((c.retention.max_bytes, c.retention.max_age), (None, None));
+        let c = Config::from_toml(&format!(
+            "{base}[retention]\nmax_age = \"30d\"\nmax_bytes = \"10GiB\"\n\
+             default_max_age = 7200\ndefault_max_bytes = \"none\"\n"
+        ))
+        .unwrap();
+        assert_eq!(c.retention.max_age, Some(30 * 86_400));
+        assert_eq!(c.retention.max_bytes, Some(10 << 30));
+        assert_eq!(c.retention.default_max_age, Some(7200));
+        assert_eq!(c.retention.default_max_bytes, None);
+        for (v, want) in [
+            ("\"12h\"", Some(43_200)),
+            ("\"15m\"", Some(900)),
+            ("\"90s\"", Some(90)),
+            ("\" 2d \"", Some(172_800)),
+            ("3", Some(3)),
+        ] {
+            let c = Config::from_toml(&format!("{base}[retention]\nmax_age = {v}\n")).unwrap();
+            assert_eq!(c.retention.max_age, want, "{v}");
+        }
+        for (v, want) in [
+            ("\"512MiB\"", 512 << 20),
+            ("\"64KiB\"", 64 << 10),
+            ("\"1TiB\"", 1 << 40),
+        ] {
+            let c = Config::from_toml(&format!("{base}[retention]\nmax_bytes = {v}\n")).unwrap();
+            assert_eq!(c.retention.max_bytes, Some(want), "{v}");
+        }
+        for bad in [
+            "max_age = \"3w\"",
+            "max_age = \"d\"",
+            "max_age = 0",
+            "max_bytes = \"1GB\"",
+            "max_bytes = -1",
+            "default_max_bytes = \"0KiB\"",
+            "max_bytes = true",
+            "max_age = \"99999999999999999999d\"",
+            "age = \"30d\"",
+        ] {
+            assert!(
+                Config::from_toml(&format!("{base}[retention]\n{bad}\n")).is_err(),
+                "{bad}"
+            );
         }
     }
 

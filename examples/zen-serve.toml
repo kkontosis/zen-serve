@@ -101,6 +101,14 @@ ephemeral_burst_bytes = 1048576
 # past it waits before its body is read. At least max_commit_bytes.
 commit_buffer_bytes = 67108864
 
+# Log retention (spec/operations.md §10, api.md §7.3). Per topic; the
+# stricter rule wins. Admins may raise the default, never the forced caps.
+[retention]
+default_max_bytes = "1GiB"
+# default_max_age = "30d"       # note: trims chat history older than this
+# max_bytes = "10GiB"           # forced: binds admins too
+# max_age = "365d"
+
 # The embedded backend's page cache (redb's read cache and write buffer).
 # Every page a commit writes goes into it, so a steady write fills it.
 [storage]

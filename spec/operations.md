@@ -353,3 +353,21 @@ zen-serve static list -c zen.toml           # the current set: generation, files
 * **The store must be reachable:** `static` opens it as `export` and `import` do. On the embedded backend that means the server is stopped (the store is a file only one process opens), so `replicated` is meant for FoundationDB, where `static push` runs while the servers serve, from any machine with the cluster file.
 * `unencrypted_source = "replicated"` with `unencrypted_dir` set is refused.
 
+
+## 10. Log retention
+
+Events are kept until retention removes them (api.md §7.3). The operator sets two layers in `zen-serve.toml`:
+
+```toml
+[retention]
+default_max_bytes = "1GiB"    # per topic, for topics no admin rule covers; admins may set more
+# default_max_age = "30d"
+# max_bytes = "10GiB"         # forced: binds every topic, admins included
+# max_age = "365d"
+```
+
+* **Sizes** are a number of bytes, or a string with `KiB`, `MiB`, `GiB` or `TiB` (powers of 1024). **Ages** are a number of seconds, or a string with `s`, `m`, `h` or `d`. Anything else is refused at start.
+* **Absent** keys set no limit, except `default_max_bytes`, which is 1 GiB even when absent, so a runaway topic can't fill the disk. `"none"` sets no limit (`default_max_bytes = "none"` turns the default off). A 0 is refused.
+* **Members** can only be stricter than the default and the forced caps. **Admins** may raise the default for an fs or one topic, never past the forced caps.
+* **Age caps trim chat history.** Apps that read their history from the log (chat, activity feeds) lose what is older than an age cap. Prefer a size cap.
+* Retention never removes an event a consumer group hasn't committed, except an admin's forced trim (`/v1/log/trim` with `force`).
