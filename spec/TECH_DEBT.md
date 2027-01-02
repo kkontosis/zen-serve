@@ -135,7 +135,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-LOG-RETENTION
 
-* **Status:** open
+* **Status:** closed in milestone 11.0 (step 11.0.5a). Retention is per topic, in layers (the operator's forced caps, an admin's rule for the fs or the topic, a member's rule, the operator's default of 1 GiB), the stricter rule winning per limit; trims stop at the consumer groups' floor unless an admin forces them, and reads below `trimmed_to` get 410 `retained` (api.md §7.3, operations.md §10). zen-db followed in the same step (TD-DB-RETAINED, closed). Left: TD-DB-PARTS-RETAINED.
 * **Context:** Event-log appends (`log`, `lk`, `gl`, `lp` keys) are never deleted. A busy topic grows without bound; nothing in zen-serve frees it (docs/STATS.md §2–3).
 * **Why deferred:** Retention interacts with consumer cursors (a group behind the retention point must not lose events silently), per-key ready lists, DLQs and the partition index, so it needs its own design.
 * **Note (milestone 4.5):** zen-db's change events, request/reply inboxes and message-body parts (spec/zendb.md §10.3, §12) add to the log and make this more pressing.
@@ -606,3 +606,14 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 * **Context:** A live share link (auth.md §15) carries a file's node and file key, and reads the file's newest version. The version's manifest is sealed under the fs keys (formats.md §4, kind 5), which a link holder doesn't have, so the recipient takes the version, the chunk order and the page list from the server. The server can't forge content (chunks are bound to the file key, the fs and their id), but it can serve an older version, or reorder or cut short the current one, undetected. Snapshot links don't have this gap: their parts carry the manifest.
 * **Why deferred:** Closing it changes the manifest format, which belongs with milestone 11.1's format-changing fixes, and snapshot links already cover sharing with full integrity.
 * **What it would take:** Each version under a file key also stores its manifest sealed under the file key (a second sealed manifest, or the manifest itself sealed under a key derived from the file key, with the fs keys only wrapping that key), so a live recipient checks size, order and page digests as a member does. Rollback to an older version would remain: an outsider has no checkpoints to compare against (formats.md §14), unless the link carries a minimum version (a dot) that later reads must not go below, or the sharer's device signs a head the recipient can check. Plus the spec in formats.md §11.3 and §15, and tests where a tampering server reorders, truncates and rolls back a live file.
+
+## TD-DB-RETAINED
+
+* **Status:** closed in milestone 11.0 (step 11.0.5a, in the same PR that filed it). zen-db's `on` takes `onRetained: 'stop' | 'resume'` (zendb.md §11.2); a follower tab's subscription is made on the exact topic, so retention is reported through the owner too (§9.2); Loro documents keep their uncovered updates with a retention hold (§20.5). Left: TD-DB-PARTS-RETAINED.
+
+## TD-DB-PARTS-RETAINED
+
+* **Status:** open; filed with step 11.0.5a ([docs/MILESTONE-11.0.md](../docs/MILESTONE-11.0.md)).
+* **Context:** A large message body is cut into parts stored in KV (zendb.md §10.3), not in the log. Retention removes the event and leaves its parts. Parts with a `ttl` are deleted by the scheduler; Loro's large updates have none, so their parts stay for good once their events are trimmed.
+* **Why deferred:** only updates over `max_envelope_bytes` (very large pastes) have parts, and they cost storage, not correctness.
+* **What it would take:** the compaction that moves a Loro document's hold (§20.5) also deletes the parts of the updates its snapshot covers (it imported them, so it knows their `body_ref`s), or parts keyed by their event's offset so a sweep can find the trimmed ones; plus a test that trims a document with a large update and finds no parts left.

@@ -85,10 +85,17 @@ All of it is done by the **sweeper**, every `sweep_interval_secs` (60 s), on eve
 | Sessions | 24 h | `session_ttl_secs` = 86,400 |
 | Ephemeral messages | 60 s | `ephemeral_ttl_secs` = 60 |
 | Replaced and deleted KV values | none: gone at once | — |
-| **Event log** | **forever** | none (`TD-LOG-RETENTION`) |
+| **Event log** | per topic, **1 GiB** by default, oldest first; never what a consumer group hasn't committed, except by an admin's forced trim | `[retention]` (operations.md §10); per topic or fs by members and admins (api.md §7.3) |
 | **Continuous backups** (snapshots and mutation logs) | **forever**, until you expire them | `fdbbackup expire` by hand |
 | FoundationDB trace logs | about 100 MB per `fdbserver` process (FoundationDB's default rolling) | — |
 | Embedded file size | **never shrinks** | (`TD-STORE-COMPACTION`) |
+
+**What retention costs** (step 11.0.5a):
+* **Per append:** one more atomic add (the topic's `tb` counter), with no read, so appends don't conflict with each other or with a trim.
+* **Per topic:** the `tb` counter, plus `rf` once something was trimmed, plus up to two rule keys. About 100 bytes.
+* **Per sweep pass:** up to 1,024 topics per fs, one `tb` value each, plus two rule reads each and, with an age cap, the oldest event's key. A topic over its rule is trimmed in transactions of at most 1,000 events, so the sweeper holds one batch in memory.
+* **The floor:** a trim reads each consumer group's cursor. A `partitioned` group costs one index read per partition, plus a scan of its pre-index events up to the cut. Holds cost one range read of at most 16 keys, plus one log read each.
+* **Holds:** one key per holder (a Loro document has one), at most 16 a topic. A Loro outbox send carries its hold until the first snapshot is known, and each compaction moves it: one operation more per commit.
 
 ## 4. Binary and install sizes (measured)
 

@@ -136,6 +136,65 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Changed from the plan:** `identity(userFp)` takes the member's fingerprint, so the check is the vault's and no caller can skip it (kanban's `storedIdentity` became that call). The admin check in `enrollViewer` reads the verified ACL head. The apps' tsconfig gained the `@zen/sw` path (the bundler already had it).
   * **Checks:** `cargo test --all`, workspace clippy with `-D warnings` and fmt; `npm run build:wasm` and `npm run check`; the apps', vault, recovery and sw vitest suites (194); Playwright's apps and sw projects (31, the bench skipped).
   * **PR:** [kkontosis/zen-serve#101](https://github.com/kkontosis/zen-serve/pull/101). CI green on both runs of 0217d65 at the first attempt (push 53293678677, pull_request 53293709684). Merged as 35be409.
+* **Step 11.0.5a** (log retention, TD-LOG-RETENTION and TD-DB-RETAINED; 11.0.5b is the server timers):
+  * **The user's answers:** two PRs. Retention comes in layers: the server config's forced caps, an admin's rule (for the fs or one topic), a member's rule (one topic, with `append`), and the server's default. The stricter rule wins, limit by limit. The default is a cap that ships enabled, **1 GiB per topic**; admins may raise it, never past the forced caps. Ages work in every layer, `30d` included.
+  * **zen-db too** (the user's "go on the TD now", before the push): the TD folded into this PR. `on` stops by default, with `onRetained: 'resume'` as an option. Loro is protected by a retention hold, the user's choice over a consumer group, which would have needed a lease and a consume step per covered event.
+  * **`spec:`**
+    * keyspace.md §3.2: `tb`, `rt`, `ra`, `raf`, `rf` and what a trim removes.
+    * api.md: §7.3 (the layers, the floor, the sweeper, `retention/set`, `retention/get`, `trim`), 410 `retained`, `trimmed_to` in `log/read`, `consume/cursor` and the stream's `err`.
+    * operations.md §10: `[retention]`, sizes and ages, `"none"`.
+    * formats.md §14.4: `trimmed_to` counts as reached for a topic's pins.
+    * Holds: keyspace.md `rh`; api.md §6 (`holds`) and §7.3 (in the floor, at most 16, `passed_holds`, listed by `get`).
+    * zendb.md §9.2 (exact-topic subscriptions through the owner, `end` with `trimmed_to`), §11.2 (`onRetained`), §20.2 and §20.5 (the Loro hold, the lost-range warning).
+  * **`proto:`** `RetentionPolicy`, `RetentionSet`, `RetentionGet`, `Retention`, `Trim`, `Trimmed`, `Hold`, `HoldInfo`, `Commit.holds`; `trimmed_to` in `ErrorBody`, `LogEvents`, `Cursor` and `Frame::Err`.
+  * **`server:`**
+    * `config.rs`: `[retention]` with its parsers.
+    * Each append adds to `tb`.
+    * `retention.rs`: the rule, the floor, the batches, `relocate`, the sweep and the three endpoints.
+    * `log/read` and topic subscriptions answer 410 below `rf`; the cursor reports `trimmed_to`.
+    * `retention` is listed in `/v1/info` features.
+    * Holds: applied in the commit (topic `append`, raised never lowered, released with no offset, at most 16 a topic), read conflict-tracked by the trim's floor.
+  * **`client:`**
+    * `topic.setRetention/retention/trim`, `fs.setRetention` and `days()`.
+    * `ZenError.trimmedTo`, from HTTP and stream errors.
+    * The chain check and `verifyHead` count `trimmedTo` as reached.
+    * `topic.holdIn(tx, name, offset)`; the stream target `{fs, id}`, one topic by raw id.
+  * **`db:`**
+    * `OnOptions.onRetained`: `resume` handles what was received, moves a durable cursor to `trimmedTo` in its own transaction, and subscribes after it.
+    * The proxy's owner subscribes to an exact topic by id, not by prefix. Before, a follower tab skipped a trimmed range with no error. `end` carries `status` and `trimmedTo`.
+  * **`loro:`** `LORO_HOLD`. Outbox sends carry the hold at zero until a snapshot is known, and both compaction paths move it to the row's offset. A tail read told `retained` warns and goes on.
+  * **Tests:**
+    * Rust `tests/retention.rs` (9; the `fdb` job runs it on FoundationDB, with a second node):
+      * the layers and who may set them
+      * a size cap, with every index and counter
+      * 410 on reads and subscriptions
+      * an age cap on the version clock
+      * the floor of a `sequential`, a `single_key`, a `per_key` and a `partitioned` group (an idle partition, before and after its index) and a `broadcast` one
+      * a forced trim passing three groups that then continue
+      * three sweeps at once removing each event once
+      * a hold keeping what follows it, only moving forward, released, at most 16, needing `append`
+      * a forced trim passing a hold and naming it
+    * The config parser: 1 new unit test.
+    * vitest `packages/client/test/retention.test.ts` (4): the layers through the client; a trim, a read and a subscription told `retained`; a forced trim and a group continuing; a pinned head removed by retention, not a rollback.
+    * vitest `packages/db/test/retained.test.ts` (6): stop by default; resume with a durable cursor, then a restart with nothing twice; resume with nothing after the gap saving the cursor; a plain handler; through a follower tab (told, then resumed); `table.on`. The fake locks and bus moved to `test/tabs.ts`, shared with `proxy.test.ts`.
+    * vitest `packages/loro/test/loro.test.ts` (2 new): the hold keeping every update before a snapshot, then what it covers going, and fresh loads with every edit; a forced trim past the hold giving a warning and a load.
+  * **Mutations,** each caught:
+    * Rust (13): the floor ignored; `per_key` left out of it; an idle partition holding it; a member's rule above the default; an admin unable to raise it; the forced cap not binding admins; `gl`, `lp`, `tb` or the quota counter not trimmed; `tb` not counted on append; no 410; no relocation of `per_key` keys.
+    * Rust, holds (5): ignored by the floor; moving back; a forced trim not naming them; no limit; no `append` needed.
+    * TS (4): the chain check or `verifyHead` ignoring `trimmedTo`; the HTTP or the stream error dropping it.
+    * TS, zen-db and Loro (8): the `{fs, id}` target read as a prefix; `resume` saving no cursor; `resume` acting as `stop`; the proxy back on prefixes; `end` dropping `trimmedTo`; Loro's first hold skipped; compaction not moving it; a lost range failing the load.
+    * One missed, on code that could never run: resuming after the newest event received, when a stream behind `trimmedTo` has received none past it. The code was removed.
+  * **Changed from the plan:**
+    * `retained_from` became `trimmed_to`: the newest removed event. A reader resumes after it, and it doubles as the server's statement that the topic got that far, which integrity pins need.
+    * `log/read` returns `trimmed_to` too.
+    * The floor is each group's next undelivered event, not its cursor: an idle partition's cursor never moves, and would have stopped every trim.
+    * `"none"` turns a `[retention]` limit off, since `default_max_bytes` is 1 GiB even when absent.
+    * `verifyHead` needed the 410 handled (the vitest caught it).
+    * TD-DB-RETAINED was filed, then closed in the same PR (see "zen-db too").
+    * TD-DB-PARTS-RETAINED filed: trimming an event leaves its body parts in KV, and Loro's large updates have no `ttl`.
+    * A forced trim names the holds it passed in their own field, `passed_holds`, not as prefixed names in `passed`.
+    * The second node runs inside `tests/retention.rs` (on FoundationDB) rather than in `multinode.rs`.
+  * **Checks:** `cargo test --all`, workspace clippy with `-D warnings` and fmt; `npm run build:wasm` and `npm run check`; `npm run build`; the whole vitest suite (795 passed, 25 skipped); Playwright's smoke, apps and sw projects (32, the bench skipped).
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
@@ -176,7 +235,7 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Pairs with TD-SW-IDENTITY's option 2 or 1, decided in the spec step.
 * **Tests:** lose every device, then recover with the key alone: sign in, open the fs, sign as the member. A wrong key is refused, at the server's rate limit.
 
-**11.0.5, log retention and server timers** (TD-LOG-RETENTION, TD-BROKER-SERVER-TIMERS):
+**11.0.5, log retention and server timers** (TD-LOG-RETENTION, TD-BROKER-SERVER-TIMERS), in two PRs (the user's choice): **11.0.5a** retention, **11.0.5b** timers. As planned at the start (11.0.5a's design is below):
 * **Retention:** per-topic retention by age or size. It trims only below the slowest group's cursor unless forced. A `retained_from` offset gives readers below it a clear error. The sweeper trims `log`, `lk`, `gl` and `lp` together with the quota counters. An admin can trim on demand.
 * **Timers:** `deliver_at` on appends, visible once due by the commit-version clock (DESIGN-3 §3.1). zen-db's scheduler becomes a thin wrapper over it.
 * **Tests:** lagging consumers; across nodes and a failover on FoundationDB.
@@ -219,6 +278,20 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Web Push is at most once.
 * Milestone 11.1 comes after 11.0.
 
+
+## Step 11.0.5a in detail: log retention
+
+* **Found in the code:** a lagging group's committed cursor isn't what it still needs. A `partitioned` group's idle partition keeps its start cursor forever, and a `per_key` group's committed keys leave no trace below the ready list. So the floor is, per group, the oldest event it hasn't delivered and committed. Integrity pins (formats.md §14.4) treated a removed head as a rollback.
+* **The design** (api.md §7.3):
+  * **The rule**, per limit: `min(forced, admin-topic else admin-fs else default, member)`.
+  * **Trims** run oldest first, in transactions of at most 1,000 events, with a conflict-tracked read of the log range and of the topic's groups. Nodes sweeping at once remove each event once, and a group created meanwhile makes the trim retry. Cursors are read without conflict: they only move forward, so a stale one holds more back.
+  * **A forced trim** moves each `per_key` key past the removed events and drops its claim; lease groups read on from their old cursor to the oldest kept event.
+  * **Reads** after an offset below `trimmed_to` get 410 `retained`; from the start, none.
+* **zen-db under retention** (zendb.md §9.2, §11.2, §20.5):
+  * `on` isn't a group, so retention doesn't wait for it. It is told, and stops or resumes.
+  * A follower tab's topic subscription used to become a prefix subscription on the owner, which skips trimmed events silently. It is now made on the exact topic.
+  * A Loro document's updates newer than its snapshot are its only copy, so a **retention hold**, a server primitive the floor respects, keeps them. It only moves forward, so compacting clients need no coordination.
+* **Cost** (docs/STATS.md §3): one atomic add per append; about 100 bytes per topic; a sweep pass reads up to 1,024 topic counters per fs; a hold is one key, read by each trim batch.
 
 ## Step 11.0.4b in detail: the identity in the app's vault, and "Enable viewing"
 

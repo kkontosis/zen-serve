@@ -129,6 +129,19 @@ await fs.transaction(async (tx) => { tx.set(['o', '42'], v); topic.appendIn(tx, 
 * Events are sealed with the topic's key (formats.md §5): the sender (device fingerprint), an HLC, an optional causation, and the payload. An event with a key carries a 16-byte key token the server can index without learning the key.
 * **Consumer groups** (`topic.group(name, {mode, …})`): `sequential`, `partitioned` and `single_key` hand out events under a lease; `per_key` under per-key claims; `broadcast` is a definition only. `consumer.deliveries({waitMs})` long-polls, taking and renewing the lease. `consumer.ack(d, tx)` puts the consume step into a transaction, so the event is acknowledged **only if the transaction's writes commit**: exactly-once processing. `nack` counts attempts, and after `maxAttempts` the event goes to the dead-letter list (`consumer.dlq.list/retry/drop`).
 * **Group names are per fs**, not per topic: a name used on another topic returns `group_exists`.
+* **Retention** (api.md §7.3): old events are removed, oldest first, once the topic is over its byte cap or they're older than its age cap. The server's default is 1 GiB per topic. The stricter rule always wins, and nothing a consumer group hasn't committed is removed:
+
+  ```ts
+  await topic.setRetention({ maxAgeSecs: days(30) });           // a member's rule: needs `append`, only stricter than the default
+  await topic.setRetention({ maxBytes: 8 * 2 ** 30 }, { admin: true });  // an admin may raise the default (never the forced caps)
+  await fs.setRetention({ maxAgeSecs: days(365) });             // an admin's rule for every topic of the fs
+  const r = await topic.retention();                            // {effective, forced?, default?, adminFs?, adminTopic?, member?, bytes, trimmedTo?}
+  await topic.trim({ before: offset });                         // admins: now; `force: true` passes lagging groups
+  ```
+
+  A read or a subscription after an offset below `trimmedTo` fails with 410 `retained`, and `e.trimmedTo` says where to go on: `isCode(e, 'retained')`. Reading from the start never fails this way. Prefix subscriptions don't report it; to follow one topic by its raw id, subscribe to `{fs, id}`, which does. With integrity attached, a pinned head that retention removed isn't a rollback: `trimmedTo` counts as reached (formats.md §14.4).
+
+  **Holds** keep events that aren't covered elsewhere yet (a document's updates newer than its snapshot): `topic.holdIn(tx, name16, offset)` in a transaction keeps every event after `offset`, whatever the rule. A hold only moves forward, `null` releases it, at most 16 a topic, and it needs `append`. An admin's forced trim passes holds and names them in `passedHolds`.
 * **Leaders** (`topic.leader(name, {ttlMs, onLost})`) build on a `sequential` group's lease: `campaign()` until elected, automatic renewal, `token` as the fencing token. Do the leader's writes in the transaction that acks the event it handles (`leader.ack(d, tx)`): a deposed leader's commit then fails as a whole with 412 `not_leader`. Writes that carry no consume step are not fenced.
 
 ## 7. The stream
