@@ -11,7 +11,7 @@ A placeholder added after milestone 10, at the user's word: milestone 13 is spec
   5. **CI health:**
      * `TD-TEST-OPEN-FAILURES`, the one-off CI failures
      * `TD-CI-UBUNTU-2604`, the move to Ubuntu 26.04
-     * the kanban race's proposed `racing` patch (PR #84) and the harness's port-race patch (PR #88)
+     * the harness's port-race patch (PR #88); the kanban race's `racing` patch landed in milestone 11.0
 * **Priority 2, throughput and memory:**
   * `TD-SVC-THROUGHPUT`: the commit per step, the channel window at the default `window`, and TLS's 16 KiB per step
   * `TD-SW-THROUGHPUT`: the service worker at about a third of Node's read speed

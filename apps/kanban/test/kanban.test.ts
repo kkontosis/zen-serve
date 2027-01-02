@@ -2,6 +2,7 @@
 // only the app's grants. The demo invariants of docs/EXAMPLES.md §1: moves,
 // attachments that commit with their rows (and a writer killed mid-upload),
 // deletes, live change events, and the CRDT variant merging offline edits.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { bytes, type Tree, ZenError } from '@zen/client';
 import type { Db, DbTransaction, DbTxnOptions } from '@zen/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -104,13 +105,18 @@ async function placements(db: Db): Promise<Map<string, string[]>> {
 /**
  * Run `fn` with the transactions of `dbs` held at their end until each db
  * has run one (all their reads done), so they commit at the same moment and
- * conflict. Returns how many times each db ran a transaction function, and
- * `why`: the error behind each re-run, for the assertion's message.
+ * conflict. Returns how many times each db ran a transaction function
+ * started by `fn`, and `why`: the error behind each re-run, and each
+ * transaction a db ran outside the race (one `@zen/db` started by itself),
+ * with its call site, for the assertion's message. Only the race's own
+ * transactions are counted or held: they run in `race`'s context.
  */
 async function racing<R>(dbs: Db[], fn: () => Promise<R>): Promise<number[] & { why: string[] }> {
   const runs = dbs.map(() => 0);
   const why: string[] = [];
   const t0 = Date.now();
+  const at = () => `${Date.now() - t0} ms`;
+  const inRace = () => race.getStore() === true;
   // Every re-run, of the reads or of the commit, passes through `retry`.
   const fss = [...new Set(dbs.map((d) => d.fs))];
   const origTx = fss.map((f) => f.transaction.bind(f));
@@ -120,7 +126,8 @@ async function racing<R>(dbs: Db[], fn: () => Promise<R>): Promise<number[] & { 
       origTx[i]!(g, {
         ...o,
         retry: (e) => {
-          why.push(`db ${who} at ${Date.now() - t0} ms: ${(e as Error).message}`);
+          const stray = inRace() ? '' : ' (outside the race)';
+          why.push(`db ${who} at ${at()}${stray}: ${(e as Error).message}`);
           return o.retry ? o.retry(e) : e instanceof ZenError && e.retryable;
         },
       })) as typeof f.transaction;
@@ -132,18 +139,27 @@ async function racing<R>(dbs: Db[], fn: () => Promise<R>): Promise<number[] & { 
   });
   const orig = dbs.map((d) => d.transaction.bind(d));
   dbs.forEach((d, i) => {
-    d.transaction = ((f: (tx: DbTransaction) => Promise<unknown>, o?: DbTxnOptions) =>
-      orig[i]!(async (tx) => {
+    d.transaction = ((f: (tx: DbTransaction) => Promise<unknown>, o?: DbTxnOptions) => {
+      if (!inRace()) {
+        const site = (new Error().stack ?? '')
+          .split('\n')
+          .slice(2, 5)
+          .map((l) => l.trim());
+        why.push(`db ${i} at ${at()}: a transaction outside the race, from ${site.join(' < ')}`);
+        return orig[i]!(f, o);
+      }
+      return orig[i]!(async (tx) => {
         const r = await f(tx);
         if (++runs[i]! === 1) {
           if (++arrived === dbs.length) go();
           await all;
         }
         return r;
-      }, o)) as Db['transaction'];
+      }, o);
+    }) as Db['transaction'];
   });
   try {
-    await fn();
+    await race.run(true, fn);
   } finally {
     dbs.forEach((d, i) => {
       d.transaction = orig[i]! as Db['transaction'];
@@ -154,6 +170,9 @@ async function racing<R>(dbs: Db[], fn: () => Promise<R>): Promise<number[] & { 
   }
   return Object.assign(runs, { why });
 }
+
+/** The context of `racing`'s own transactions. */
+const race = new AsyncLocalStorage<boolean>();
 
 describe('the transactional board', () => {
   it('has the default columns once, though both members created it', async () => {
