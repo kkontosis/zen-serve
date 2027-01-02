@@ -4,6 +4,9 @@
 
 // The worker's start and enrollment (sw.md §8).
 export {
+  type Approved,
+  type ApproveViewerOptions,
+  approveViewer,
   type Enrolled,
   type EnrollMessage,
   type EnrollPageOptions,

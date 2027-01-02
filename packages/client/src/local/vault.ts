@@ -7,8 +7,10 @@
 //   session = 1 ‖ lp(origin) ‖ lp(token) ‖ u64 expires_unix (0: unknown)
 //   signer  = as device: an enrolled device key that signs checkpoints
 //             (formats.md §14) but doesn't sign in
+//   identity = 1 ‖ identity seed(32): the member's own signing identity,
+//             kept to certify devices (spec/sw.md §8)
 import type { SigningIdentity } from '@zen/wasm';
-import { concat, fromUtf8, utf8 } from '../bytes.js';
+import { concat, equal, fromUtf8, utf8 } from '../bytes.js';
 import type { Client, DeviceCredentials } from '../client.js';
 import { isCode, ZenError } from '../errors.js';
 import type { Fs, UnlockedFs } from '../fs.js';
@@ -25,6 +27,7 @@ const MARGIN_SECS = 60;
 const DEVICE_KEY = utf8('device');
 const SESSION_KEY = utf8('session');
 const SIGNER_KEY = utf8('signer');
+const IDENTITY_KEY = utf8('identity');
 
 /** Options of `credentialVault`. */
 export interface VaultOptions {
@@ -63,6 +66,17 @@ export interface CredentialVault {
    * one, else the sign-in device.
    */
   signer(): Promise<DeviceCredentials | undefined>;
+  /**
+   * Keep the member's own signing identity (its seed), to certify devices
+   * later without the recovery code (spec/sw.md §8). Whoever runs script
+   * on this origin can use it, as the stored session.
+   */
+  saveIdentity(identity: SigningIdentity): Promise<void>;
+  /**
+   * The stored identity if it is member `userFp`'s (the session's
+   * `userFp`), else absent. The caller frees it.
+   */
+  identity(userFp: Uint8Array): Promise<SigningIdentity | undefined>;
   /** Keep a session's token, bound to its client's origin. */
   saveSession(s: Session): Promise<void>;
   /**
@@ -186,6 +200,29 @@ export function credentialVault(sealed: SealedStore, opts: VaultOptions = {}): C
 
     async signer() {
       return (await getDevice(SIGNER_KEY)) ?? (await getDevice(DEVICE_KEY));
+    },
+
+    async saveIdentity(identity) {
+      const seed = identity.seed;
+      try {
+        if (seed.length !== SEED) throw new TypeError('not a member identity');
+        await sealed.put(store, IDENTITY_KEY, concat(new Uint8Array([VERSION]), seed));
+      } finally {
+        seed.fill(0);
+      }
+    },
+
+    async identity(userFp) {
+      const seed = parse(await sealed.get(store, IDENTITY_KEY), (r) => r.take(SEED));
+      if (!seed) return undefined;
+      try {
+        const id = zw.SigningIdentity.fromSeed(seed);
+        if (equal(id.fingerprint, userFp)) return id;
+        id.free();
+        return undefined;
+      } finally {
+        seed.fill(0);
+      }
     },
 
     async saveSession(s) {

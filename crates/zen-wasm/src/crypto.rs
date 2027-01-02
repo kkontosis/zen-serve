@@ -1320,6 +1320,16 @@ impl SigningIdentity {
         self.0.public().encode()
     }
 
+    /// The 32-byte seed, for the vault's `identity` record (zendb.md §9.3).
+    /// Secret: whoever holds it signs as the member; keep it only sealed,
+    /// and zero the copy.
+    #[wasm_bindgen(getter)]
+    pub fn seed(&self) -> Vec<u8> {
+        // Only a user identity is ever a `SigningIdentity` here (`fromSeed`,
+        // `openIdentity`), and every user identity keeps its seed.
+        self.0.user_seed().map(|s| s.to_vec()).unwrap_or_default()
+    }
+
     /// The user fingerprint.
     #[wasm_bindgen(getter)]
     pub fn fingerprint(&self) -> Vec<u8> {

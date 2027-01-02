@@ -5,18 +5,25 @@
 import { createServer, type Server } from 'node:net';
 import {
   bytes,
+  connect,
   credentialVault,
   type LocalStore,
+  member,
   memoryLocalStore,
   ROOT,
+  type Session,
+  SlotType,
   sealedStore,
   Tree,
   type UnlockedFs,
   zw,
 } from '@zen/client';
+import type { SigningIdentity } from '@zen/wasm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testUser } from '../../client/src/testing/index.js';
 import { type World, world } from '../../client/test/helpers.js';
 import {
+  approveViewer,
   decodeMounts,
   enrollPage,
   enrollViewer,
@@ -102,13 +109,20 @@ const MOUNT = { name: 's', fs: 1, base: '/site' };
 interface Run {
   local: LocalStore;
   page: Promise<PageResult>;
-  viewer: Promise<{ fp: Uint8Array; inAcl: boolean }>;
+  viewer: Promise<{ fp: Uint8Array; inAcl: boolean; slots: boolean }>;
   offers: Offer[];
 }
 
 /** One enrollment, both sides. */
 function enroll(
-  o: { admin?: boolean; confirm?: boolean; local?: LocalStore; mounts?: object[] } = {},
+  o: {
+    admin?: boolean;
+    confirm?: boolean;
+    local?: LocalStore;
+    mounts?: object[];
+    /** Another member's session, identity and fs (default the admin's). */
+    as?: { session: Session; identity: SigningIdentity; fs: UnlockedFs };
+  } = {},
 ): Run {
   const content = w.client.origin;
   const local = o.local ?? memoryLocalStore();
@@ -125,10 +139,10 @@ function enroll(
     },
   });
   const viewer = enrollViewer({
-    session: w.session,
-    identity: w.admin.identity,
+    session: o.as?.session ?? w.session,
+    identity: o.as?.identity ?? w.admin.identity,
     ...(o.admin === false ? {} : { admin: w.admin.identity }),
-    fs: [admin],
+    fs: [o.as?.fs ?? admin],
     mounts: (o.mounts ?? [{ ...MOUNT, tree }]) as never,
     contentOrigin: content,
     win: appWin,
@@ -146,6 +160,21 @@ async function adminCerts(): Promise<Uint8Array[]> {
   const head = await w.session.acl.head();
   const me = w.admin.identity.fingerprint;
   return head.doc.members.find((m) => bytes.equal(zw.fingerprint(m.identity), me))!.devices;
+}
+
+/** The device slots for `fp` in fs 1's current header. */
+async function slotsFor(fp: Uint8Array): Promise<number> {
+  const u = await w.session.fs(1).unlock({ device: w.admin.device });
+  try {
+    return u.header
+      .slots()
+      .filter(
+        (s) =>
+          zw.slotInfo(s).slotType === SlotType.device && bytes.equal(zw.deviceSlotRecipient(s), fp),
+      ).length;
+  } finally {
+    u.close();
+  }
 }
 
 const get = (path: string) => new Request(`${w.client.origin}${path}`);
@@ -195,12 +224,14 @@ describe('enrollment', () => {
     expect(await credentialVault(sealedStore(run.local)).device()).toBeUndefined();
   });
 
-  it('a member without an admin: the device is certified but not in the ACL, so locked', async () => {
+  it("an admin's session without `admin`: the slots, but not the ACL, so locked", async () => {
     const before = (await adminCerts()).length;
     const run = enroll({ admin: false });
     const [p, v] = await Promise.all([run.page, run.viewer]);
     expect(p.saved).toBe(true);
     expect(v.inAcl).toBe(false);
+    expect(v.slots).toBe(true);
+    expect(await slotsFor(v.fp)).toBe(1);
     expect(await adminCerts()).toHaveLength(before);
     const viewer = startSite({
       origin: w.client.origin,
@@ -284,6 +315,117 @@ describe('enrollment', () => {
     expect(sent).toMatchObject([{ type: 'zen-enroll-offer' }]);
     popup.closed = true;
     await expect(v).rejects.toMatchObject({ code: 'enroll_failed' });
+  });
+});
+
+describe('a member who is not an admin (sw.md §8)', () => {
+  let bob: ReturnType<typeof testUser>;
+  let bobSession: Session;
+  let bobFs: UnlockedFs;
+  beforeAll(async () => {
+    bob = testUser(5);
+    await w.session.acl.update(w.admin.identity, (doc) => {
+      doc.members.push(member(bob.identity, [bob.cert]));
+      doc.grants.push({ fs: 1, rights: ['read', 'write'], subject: bob.fp });
+    });
+    await admin.addDevice(bob.device.devicePublic, bob.device.frodoPublic);
+    bobSession = await (await connect(w.server.url, { origin: w.client.origin })).signInDevice(bob);
+    bobFs = await bobSession.fs(1).unlock({ device: bob.device });
+  });
+  afterAll(() => bobFs?.close());
+
+  const start = (local: LocalStore) =>
+    startSite({ origin: w.client.origin, local, locks: null, channel: null });
+
+  it('enrolls with no header write and no ACL change; an admin approves it, once', async () => {
+    const acl = (await w.session.acl.head()).version;
+    const header = await admin.session.fs(1).header();
+    const run = enroll({
+      admin: false,
+      as: { session: bobSession, identity: bob.identity, fs: bobFs },
+    });
+    const [p, v] = await Promise.all([run.page, run.viewer]);
+    expect(p.saved).toBe(true);
+    expect(v).toMatchObject({ inAcl: false, slots: false });
+    expect((await w.session.acl.head()).version).toBe(acl);
+    expect(bytes.hex((await admin.session.fs(1).header())!.version)).toBe(
+      bytes.hex(header!.version),
+    );
+    // Registered, with its FrodoKEM key published: all an admin needs.
+    expect((await w.session.devices([v.fp])).map((d) => bytes.hex(d.user))).toEqual([
+      bytes.hex(bob.fp),
+    ]);
+
+    // Until an admin approves, the worker is locked.
+    const viewer = start(run.local);
+    const locked = await handle(get('/s/a.txt'), await viewer.site());
+    expect(locked.status).toBe(503);
+    expect(locked.headers.get('Zen-Reason')).toBe('locked');
+
+    const first = await approveViewer({
+      session: w.session,
+      admin: w.admin.identity,
+      user: bob.fp,
+      fp: v.fp,
+      fs: [admin],
+    });
+    expect(first).toEqual({ inAcl: true, slots: [1] });
+    expect(await slotsFor(v.fp)).toBe(1);
+    // The failed start is tried again on the next request.
+    const r = await handle(get('/s/a.txt'), await viewer.site());
+    expect(r.status).toBe(200);
+    expect(await text(r)).toBe('alpha');
+    await viewer.restart();
+
+    // Approving again changes nothing.
+    const again = (await w.session.acl.head()).version;
+    const second = await approveViewer({
+      session: w.session,
+      admin: w.admin.identity,
+      user: bob.fp,
+      fp: v.fp,
+      fs: [admin],
+    });
+    expect(second).toEqual({ inAcl: false, slots: [] });
+    expect((await w.session.acl.head()).version).toBe(again);
+    expect(await slotsFor(v.fp)).toBe(1);
+  });
+
+  it("refuses a device that isn't registered, or whose certificate isn't the member's", async () => {
+    const run = enroll({
+      admin: false,
+      as: { session: bobSession, identity: bob.identity, fs: bobFs },
+    });
+    const [, v] = await Promise.all([run.page, run.viewer]);
+    const acl = (await w.session.acl.head()).version;
+    const base = { session: w.session, admin: w.admin.identity, fs: [admin] };
+    // Bob's device, claimed for the admin: its certificate is Bob's.
+    await expect(approveViewer({ ...base, user: w.admin.fp, fp: v.fp })).rejects.toMatchObject({
+      code: 'enroll_failed',
+    });
+    await expect(
+      approveViewer({ ...base, user: bob.fp, fp: new Uint8Array(32).fill(7) }),
+    ).rejects.toMatchObject({ code: 'enroll_failed' });
+    // A registry that lies: another identity's certificate, reported as Bob's device.
+    const mallory = testUser(6);
+    const forged = mallory.identity.issueDeviceCert(
+      zw.DeviceSecret.fromSeed(new Uint8Array(32).fill(8)).devicePublic,
+      1_700_000_000n,
+    );
+    const lying = Object.create(w.session) as Session;
+    lying.devices = async () => [{ device: v.fp, user: bob.fp, cert: forged }];
+    await expect(
+      approveViewer({ ...base, session: lying, user: bob.fp, fp: v.fp }),
+    ).rejects.toMatchObject({
+      code: 'enroll_failed',
+    });
+    // Bob's real certificate, of his other device, reported as this one.
+    lying.devices = async () => [{ device: v.fp, user: bob.fp, cert: bob.cert }];
+    await expect(
+      approveViewer({ ...base, session: lying, user: bob.fp, fp: v.fp }),
+    ).rejects.toMatchObject({ code: 'enroll_failed' });
+    expect((await w.session.acl.head()).version).toBe(acl);
+    expect(await slotsFor(v.fp)).toBe(0);
   });
 });
 
