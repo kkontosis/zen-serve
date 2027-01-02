@@ -94,10 +94,10 @@ await enrollViewer({
 * **The flow:**
   * The app opens `/_zen/enroll.html` on the content origin as a popup.
   * The page shows the app's origin, the mounts and the new device's fingerprint, and asks the user to confirm.
-  * Only then does the app certify the device, add a device keyslot to each fs, and (with `admin`) add the device to the ACL.
+  * Only then does the app certify and register the device, add a device keyslot to each fs (when the member is an admin), and (with `admin`) add the device to the ACL.
   * The page keeps the device and the mounts in the content origin's vault and starts the worker (sw.md §8).
-* **The member's signing identity is needed.** A browser app signed in with a password holds none, so the example apps have no "enable viewing" button yet (TECH_DEBT TD-SW-IDENTITY).
-* **Without an admin,** the device is certified but not in the ACL. Its sign-in is refused, and the worker answers 503 `locked` until an admin adds the fingerprint the page showed (TD-SW-SESSION-HANDOVER would remove this step).
+* **The member's signing identity is needed.** A browser app signed in with a password holds none: it restores it once from the member's recovery code (auth.md §16) and keeps it in its own vault (docs/CLIENT.md §8 "Viewing"). So members need a recovery key to enable viewing. The kanban example's "Enable viewing" button does this.
+* **A member who isn't an admin:** the device is certified and registered, but has no keyslot and isn't in the ACL. Its sign-in is refused, and the worker answers 503 `locked` until an admin runs `approveViewer` with the member's and the device's fingerprints (kanban lists them for its admins, with an Approve button). TD-SW-SESSION-HANDOVER would remove the ACL step.
 * **Re-enrolling** replaces the device and the mounts.
 * **Revoking:** an admin removes the device's certificate from the ACL, and a member removes its keyslots. Clearing the content origin's site data removes it from that browser.
 
@@ -137,7 +137,7 @@ docs/STATS.md §7.6 has the measurements: throughput through the worker against 
   * a TLS error: not a secure context
   * a blocked `Service-Worker-Allowed`: a proxy dropped it
   * a 404 for `/_zen/sw.js`: a wrong `[content] dir`
-* **503 `locked`:** the browser isn't enrolled, the device isn't in the ACL yet, or its keyslot was removed.
+* **503 `locked`:** the browser isn't enrolled, the device isn't approved yet (no ACL entry or no keyslot), or its keyslot was removed.
 * **503 `starting`:** the worker took more than 15 s to start, usually because the server was slow to answer its sign-in. It tries again on the next request.
 * **The app's routes on the content host:** the proxy didn't pass `Host` through.
 * More pitfalls: OPS.md §8.

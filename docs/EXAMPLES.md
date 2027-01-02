@@ -33,6 +33,7 @@ A family or small-team board: columns, cards and files attached to cards. Severa
 * `boards(id; name)`
 * `columns(id; board, name, pos)` [private `(board, pos)`]
 * `cards(id; board, column, pos, title, text, attachments: [{node, name, size}])` [private `(column, pos)`]; `changes: {image: "full"}`
+* `viewers(fp; user, userFp, origin, at)`: viewer workers a member enrolled, waiting for an admin (below)
 
 **Files:** one fs tree per board (fs.md), with a directory per card holding its attachments. The card row stores the attachment node ids.
 
@@ -59,6 +60,8 @@ A family or small-team board: columns, cards and files attached to cards. Severa
 * change events driving the UI
 
 **Grants:** fs `read`/`write`; `read`/`append` on the change topic and `("board")`.
+
+**Viewing the attachments** (milestone 11.0.4b, spec/sw.md §8): when the server has a content origin, the page's "Enable viewing" enrolls a viewer worker there, which serves the board's tree as `<content origin>/board/<card id>/<file>`. The first time, the member types their recovery code: the app restores their identity and keeps it in its vault (`vault/kanban`), so it isn't asked again. A member who isn't an admin gets a viewer that waits in `viewers`; an admin's page lists them with an Approve button (`approveViewer`: the ACL entry and the keyslot), and the worker then serves. `src/viewing.ts`; Playwright `e2e/viewing.spec.ts`.
 
 **Milestone 5 demo:**
 1. Two browsers on one board.

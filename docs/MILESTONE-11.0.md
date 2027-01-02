@@ -121,6 +121,20 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
   * **Controls:** a stray `a.transaction` from a timer scheduled outside the race passes with the fix and fails with the old count-everything helper (`[2, 2]`, the CI failure's shape); `moveCard` reading the card outside its transaction fails the `[1, 2]` assertion (`[2, 4]`).
   * **Checks:** the kanban suite passed 10 of 10 runs locally, 4 of them under CPU load; `npm run check`.
   * **CI green on both runs of 0a8637d** (push 53244062259, pull_request 53244080275), first attempt each. **Merged** as PR #100 (1d38f60). Next: step 11.0.4b.
+* **Step 11.0.4b** (the identity in the app's vault, and kanban's "Enable viewing"; TD-SW-IDENTITY option 1 with an app button):
+  * **The user's answer** on members who aren't admins: **an admin approves**. Their viewer can't finish alone: a device sign-in needs its certificate in the signed ACL, and a keyslot a header write, both admins' only.
+  * **`spec:`** zendb.md §9.3 (the vault's `identity` record, `1 ‖ seed(32)`, read as absent unless it is the session's member; the `signer` record listed too) and sw.md §8 (the identity restored once from the recovery code and kept; a member's enrollment leaves the keyslots and the ACL entry; `approveViewer`; the cost of keeping the identity).
+  * **`core:`/`wasm:`** zen-core's `user_seed` is public, and the wasm `SigningIdentity` has a `seed` getter (secret, for the vault).
+  * **`client:`** `vault.saveIdentity(identity)` and `vault.identity(userFp)` (the caller frees it; another member's reads as absent).
+  * **`sw:`** `enrollViewer` adds keyslots only when the member is an admin or `admin` is given (`Enrolled.slots`). `approveViewer({session, admin, user, fp, fs})`: the registered certificate (`devices/get`) checked against the member's identity in the verified ACL head and against the device, added to their entry, and a slot on each fs without one; idempotent.
+  * **`apps:`** kanban's `src/viewing.ts` and migration 3 (`viewers`, the waiting viewers); the page's "Enable viewing" (a code field only while the vault holds no identity; the content origin and the admin check looked up at load, so the click opens the popup within its user activation) and an admin's list with Approve buttons. `boot` puts the vault (`vault/<app>`) on the context. The harness: `startWorld({content, recovery})`, a content origin on `view.localhost` with a copy of packages/sw/content; the admin signs in as `admin`; recovery codes for the members named.
+  * **Tests:**
+    * vitest, the vault (4 new: the identity on each of the 3 backends, round-tripping and signing as the member, per name, forgotten; another member's and malformed records read as absent)
+    * vitest, enroll (2 new, 1 renamed): a member's enrollment writes no header and changes no ACL, registers the device, is locked until `approveViewer`, then serves; approving again changes nothing; an unregistered device, a certificate claimed for another member, a forged one and one naming another device are refused; an admin's session without `admin` gets its slots
+    * Playwright `apps/kanban/e2e/viewing.spec.ts`: alice attaches a file, a mistyped code is refused with no popup, the code enrolls the viewer (pending), a reload asks for no code, her worker answers 503 `locked`, the admin approves in their own browser, and the worker serves the attachment. Passed 4 of 4 repeats.
+  * **Mutations,** each caught: the vault not keeping the identity; its fingerprint check skipped; `enrollViewer` adding slots for a member; `approveViewer` skipping the slot, accepting any member's certificate, or skipping the device check (vitest); kanban not writing the waiting row, or ignoring the kept identity (Playwright).
+  * **Changed from the plan:** `identity(userFp)` takes the member's fingerprint, so the check is the vault's and no caller can skip it (kanban's `storedIdentity` became that call). The admin check in `enrollViewer` reads the verified ACL head. The apps' tsconfig gained the `@zen/sw` path (the bundler already had it).
+  * **Checks:** `cargo test --all`, workspace clippy with `-D warnings` and fmt; `npm run build:wasm` and `npm run check`; the apps', vault, recovery and sw vitest suites (194); Playwright's apps and sw projects (31, the bench skipped).
 
 ## Steps (one PR each, each planned in detail when it starts; the order is a proposal)
 
@@ -205,13 +219,19 @@ A placeholder added during milestone 5 (after step 7e). Milestones 8–11 come a
 * Milestone 11.1 comes after 11.0.
 
 
+## Step 11.0.4b in detail: the identity in the app's vault, and "Enable viewing"
+
+* **Found in the code:** `enrollViewer` always wrote keyslots, so a member's enrollment failed with 403 (only admins write fs headers, api.md §4.4); sw.md §8 had assumed only the ACL needed an admin. `devices/get` looks devices up by fingerprint, so which viewers wait is the app's to record. The wasm identity couldn't give its seed back.
+* **The design** (sw.md §8, zendb.md §9.3): the app restores the member's identity once from the recovery code and keeps its seed in the vault, under the device layer; a member's viewer is certified, registered and published, and an admin's `approveViewer` adds the ACL entry and the keyslots after checking the registered certificate.
+* **Cost:** 33 bytes sealed per kept identity. An identity in memory is about 4 KB (its SLH-DSA key only made for ACL signatures), held only while enrolling or approving. One small row per waiting viewer.
+* **Milestone 11.0.4 is done:** a member who lost every device gets back in with the recovery key alone (11.0.4a), and a member signed in with a password enables viewing, with an admin's approval (11.0.4b). TD-SW-IDENTITY is closed.
+
 ## Step 11.0.4a in detail: account recovery keys
 
 * **Found in the code:** a type-2 recovery slot is an admin's, for one fs, and every rotation loses it. Registered devices of remaining members keep their slots through `removeMember`. Nobody keeps a password or passkey member's identity seed.
 * **The design** (formats.md §7.7, auth.md §16): R derives a recovery device, registered under the member, whose device slots rotations keep, and a key sealing the member's identity seed, which the server keeps. The code is Crockford base32 of R and a 3-byte check.
 * **Method 8** (`recovery_key`, on by default, never the default): `recovery/set`, `recovery/session` (a limiter per client address, since a sign-in names no account), `recovery/identity`.
 * **The client:** `setupRecovery`, `signInRecovery`, `restoreIdentity`. The Rust client and the CLI don't have it.
-* **Next, 11.0.4b:** the identity in the app origin's vault, an example app's "Enable viewing" button, and Playwright (TD-SW-IDENTITY option 1).
 
 ## Step 11.0.3b in detail: the share viewer
 

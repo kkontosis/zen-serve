@@ -278,7 +278,7 @@ A service worker on a separate content origin serves a mounted directory of a tr
 ```ts
 import { enrollViewer } from '@zen/sw';
 
-const { fp, inAcl } = await enrollViewer({
+const { fp, inAcl, slots } = await enrollViewer({
   session,                     // signed in
   identity,                    // the member's SigningIdentity: certifies the worker's device key
   admin: identity,             // an admin's: adds the device to the ACL (without it, an admin adds `fp` later)
@@ -289,7 +289,27 @@ const { fp, inAcl } = await enrollViewer({
 ```
 
 * It opens `/_zen/enroll.html` on the content origin as a popup. The user confirms there, and nothing changes on the server before that. It rejects with `enroll_failed` when declined, when the popup is closed or blocked, or when a step fails.
-* A browser session signed in with a password holds no identity, so it can't enroll (TECH_DEBT TD-SW-IDENTITY).
+* **The identity in a browser.** A session signed in with a password or a passkey holds no identity. Restore it once from the member's recovery code and keep it in the app's vault (§10), so later enrollments need no code:
+
+  ```ts
+  const vault = credentialVault(sealedStore(indexedDbLocalStore('my-app')), { name: 'my-app' });
+  let identity = await vault.identity(session.userFp!);   // absent, or another member's: undefined
+  if (!identity) {
+    identity = await session.restoreIdentity(code);       // bad_code, decrypt
+    await vault.saveIdentity(identity);
+  }
+  ```
+
+  A script on the app origin can then use it, as it can the session (spec/sw.md §8).
+* **A member who isn't an admin** can't add keyslots (only admins write fs headers) or sign the ACL: `enrollViewer` certifies and registers the device and publishes its FrodoKEM key, and resolves with `slots: false, inAcl: false`. The worker stays `locked` until an admin approves it. Tell the admin the device's fingerprint (the kanban example keeps a `viewers` table):
+
+  ```ts
+  import { approveViewer } from '@zen/sw';
+  await approveViewer({ session, admin: identity, user: memberFp, fp, fs: [ufs] });  // → {inAcl, slots}
+  ```
+
+  It checks the registered certificate against the member's identity in the verified ACL head, adds it to their entry, and gives the device a slot on each fs that has none; approving twice changes nothing. `enroll_failed` for a device that isn't registered or isn't the member's.
+* An admin's enrollment adds the slots itself (`slots: true`), and with `admin` the ACL entry too.
 * Deploying a content origin (DNS, TLS, the config, the content dir, enrolling): docs/SW.md. Building its files: packages/sw/README.md.
 
 ## 9. zen-mount
@@ -360,6 +380,7 @@ await session.logout(); await vault.forget();             // sign-out
 * **`signIn(client)`** resumes the stored session while it hasn't expired (60 s margin), checked with one `/v1/grv` call (`{probe: false}` skips it). A session the server refuses (401) falls back to a device sign-in, and the new session is stored. When the server can't be reached, the stored session is returned: the kept header and local caches work, and calls fail with `network` until it is back. A token is only ever sent to the origin it was issued for.
 * **The store** needs the device layer (G15: the seed and token sit at rest under a non-extractable key), or `plaintext: true` and `allowPlaintext`. It can't have the fs layer, which needs the keys it unlocks. `Db.wipe` leaves the vault; `forget()` (or `forgetSession()`) clears it.
 * **A checkpoint signer** (§12): `saveSigner` keeps an enrolled device key in the same format, and `signer()` returns it, or the sign-in device when none was enrolled.
+* **The member's identity** (§8 "Viewing"): `saveIdentity(identity)` keeps its 32-byte seed; `identity(userFp)` returns it (the caller frees it) when it is that member's, else `undefined`. Whoever runs script on the origin can use it, so keep one only where the app needs it again.
 
 ## 11. Relayed services (`@zen/svc`)
 

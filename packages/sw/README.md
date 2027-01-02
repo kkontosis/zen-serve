@@ -25,6 +25,7 @@ const res = await handle(request, site);
 **The worker in the browser (step 9.4):**
 * `startSite({origin, local})`: the worker's start (sw.md §8). Once per worker instance it loads the wasm, signs in with the device kept in the content origin's vault, and unlocks each mounted fs; each mounted tree's replica opens on its first request and catches up before it serves. `viewer.site()` gives the `Site` for one request: while the start fails or runs past 15 s, every path answers `locked`, `offline` or `starting`.
 * `enrollPage` (the content origin) and `enrollViewer` (the app): enrollment, the conversation of sw.md §8. Nothing changes on the server until the user confirms on the content origin.
+* `approveViewer` (an admin): finish a member's viewer, its ACL entry and keyslots (sw.md §8 "Approving").
 * `web/`: the deployable files: the module worker `sw.ts`, the bootstrap page and the enrollment page.
 
 **Building the content origin's files:**
@@ -36,12 +37,12 @@ node scripts/build-sw.mjs            # → packages/sw/content/ (or --out DIR)
 
 The directory holds `sw.js`, `boot.html`/`boot.js`, `enroll.html`/`enroll.js`, `pages.css` and `zen_wasm_bg.wasm`. Point the server's `[content] dir` at it (or a copy), with `[content] origins` and `public_origins` set (api.md §10).
 
-**The app side**, with the member's signing identity (TD-SW-IDENTITY) and, to add the device to the ACL, an admin's:
+**The app side**, with the member's signing identity (kept in the app's vault after a restore from the recovery code: docs/CLIENT.md §8) and, to add the device to the ACL, an admin's. A member who isn't an admin leaves the keyslots and the ACL entry to an admin's `approveViewer`:
 
 ```ts
 import { enrollViewer } from '@zen/sw';
 
-const { fp, inAcl } = await enrollViewer({
+const { fp, inAcl, slots } = await enrollViewer({
   session, identity, admin: identity, fs: [ufs],
   mounts: [{ name: 'docs', fs: 1, tree, base: '/site' }],
   contentOrigin: 'https://view.example.com',
