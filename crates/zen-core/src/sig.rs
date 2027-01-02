@@ -116,7 +116,9 @@ impl SigningIdentity {
     }
 
     /// A user identity's seed (None for a device's signing identity).
-    pub(crate) fn user_seed(&self) -> Option<&[u8; 32]> {
+    /// Secret: whoever holds it signs as the user. An app keeps it only
+    /// sealed (spec/zendb.md §9.3, the vault's `identity` record).
+    pub fn user_seed(&self) -> Option<&[u8; 32]> {
         self.seed.as_deref()
     }
 

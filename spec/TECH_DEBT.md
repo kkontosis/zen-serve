@@ -216,7 +216,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-FS-HEADER-SELF-SLOT
 
-* **Status:** open
+* **Status:** open Members' device slots still need an admin too: a recovery device's (auth.md §16.1) and a viewer worker's, which `approveViewer` adds (sw.md §8, 11.0.4b).
 * **Context:** Only an admin may write the fs header (api.md §4.4), so a member can't add a keyslot for their own new passkey or password, nor re-wrap their OPAQUE slot after a password change. The client prepares the slot and an admin adds it (formats.md §12).
 * **Why deferred:** Letting members write the header needs a rule the server can enforce on opaque bytes: for example, a member may append or replace slots whose credential id is one of their own credentials, and nothing else. Milestone 4 (the client library) did not need it.
 * **What it would take:** Either a structured header endpoint (`fs/slots/put {fs, slot}`, `fs/slots/remove`) where the server checks that the slot's credential id or recipient fingerprint belongs to the caller, or a per-member header section; spec in api.md and formats.md §12; tests for a member adding, replacing and failing to remove another member's slot.
@@ -521,7 +521,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-SW-SESSION-HANDOVER
 
-* **Status:** open, a possible later feature.
+* **Status:** open, a possible later feature. Since 11.0.4b a member's viewer waits for an admin's `approveViewer` (sw.md §8), which adds both its ACL entry and its keyslots: a handed-over session would remove the ACL step only, as a member still can't write the fs header (TD-FS-HEADER-SELF-SLOT).
 * **Context:** the content origin's worker signs in as a device of the member, registered in the signed ACL (spec/sw.md §8). Adding a device to the ACL is an admin-signed change. A member who isn't an admin enrolls the worker's device, and an admin must then add it. Until then the worker can't sign in, and a fresh content origin serves nothing.
 * **How a handed-over session would help:** the member's own signed-in app could give the worker a session at enrollment, so viewing works at once, with no admin step. With the ACL device kept as the long-term credential, the worker would use the device once an admin has added it, and the handed-over session meanwhile.
 * **How it would work:**
@@ -540,7 +540,7 @@ Fields: **Status** (`open`, `in progress`, `resolved`), **Context**, **Why defer
 
 ## TD-SW-IDENTITY
 
-* **Status:** open, narrowed by 11.0.4a: a member can now get their identity back from a recovery key (`session.restoreIdentity(code)`, or `signInRecovery`, auth.md §16), which option 1 needed as its recovery path. Option 1 with an app button is step 11.0.4b.
+* **Status:** **closed** in milestone 11.0 (step 11.0.4b), by option 1 with an app button. The app restores the member's identity once from their recovery key (`session.restoreIdentity`, 11.0.4a) and keeps it in its vault (`saveIdentity`, the `identity` record of zendb.md §9.3); kanban's "Enable viewing" enrolls a viewer with it. A member who isn't an admin leaves the keyslots and the ACL entry to an admin's `approveViewer` (sw.md §8), which kanban offers its admins as a list of waiting viewers. The cost, a script on the app origin can use the kept identity, is in sw.md §8. Options 2 and 3 stay possible later (TD-AUTH-WEBAUTHN-PRF-KEYSLOT, TD-SW-SESSION-HANDOVER).
 * **Context:** enrolling the content origin's worker (spec/sw.md §8) certifies its device key with the member's signing identity, and adds it to the ACL with an admin's. The app side, `enrollViewer` (`@zen/sw`), takes both from its caller. A browser app signed in with a password or a passkey holds neither: `signInPassword` makes a session, not an identity, and the example apps keep none. So in milestone 9 only a caller that already holds the identity seed can enroll a viewer (the tests do), and no example app has an "enable viewing" button.
 * **Options:**
   1. **An identity in the app origin's vault:** the app keeps the member's identity seed in its own sealed store (the device layer), unlocked by the device key, as a worker does with its device. Simple, but a script running on the app origin can then sign as the member.

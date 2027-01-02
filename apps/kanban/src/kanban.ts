@@ -70,7 +70,7 @@ export type Card = {
 
 /** Schema and migrations, for `Db.open` (or `boot`). Version 2 adds the CRDT variant. */
 export const DB_OPTIONS: DbOptions = {
-  schema: 2,
+  schema: 3,
   migrations: {
     1: async (m) => {
       await m.createTable('boards', { pk: ['id'] });
@@ -103,6 +103,10 @@ export const DB_OPTIONS: DbOptions = {
           ['pos', 'text'],
         ],
       });
+    },
+    3: async (m) => {
+      // viewing.ts: viewers a member enrolled, waiting for an admin.
+      await m.createTable('viewers', { pk: ['fp'] });
     },
   },
 };

@@ -5,7 +5,9 @@
 // Tests drive the page through `window.app` (see harness.ts `openApp`).
 import {
   type Client,
+  type CredentialVault,
   connect,
+  credentialVault,
   indexedDbLocalStore,
   type SealedStore,
   type Session,
@@ -33,6 +35,8 @@ export interface AppContext {
   fs: UnlockedFs;
   db: Db;
   local: SealedStore;
+  /** The credential vault on `local` (store `vault/<app>`): the member's identity, once kept. */
+  vault: CredentialVault;
   /** The login name. */
   user: string;
   /** The element the app renders into (below the status bar). */
@@ -139,7 +143,8 @@ export async function boot(opts: BootOptions): Promise<AppContext> {
       const local = sealedStore(indexedDbLocalStore(`zen-${opts.app}-${f.user}`));
       const fs = await session.fs(opts.fs ?? 1).unlock({ passphrase: f.passphrase }, { local });
       const db = await Db.open(fs, opts.ns, { ...opts.db, local });
-      return mount({ client, session, fs, db, local, user: f.user });
+      const vault = credentialVault(local, { name: opts.app });
+      return mount({ client, session, fs, db, local, vault, user: f.user });
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }

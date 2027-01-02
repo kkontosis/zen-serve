@@ -11,7 +11,8 @@
       "@zen/db": ["../packages/db/src/index.ts"],
       "@zen/fs": ["../packages/fs/src/index.ts"],
       "@zen/loro": ["../packages/loro/src/index.ts"],
-      "@zen/svc": ["../packages/svc/src/index.ts"]
+      "@zen/svc": ["../packages/svc/src/index.ts"],
+      "@zen/sw": ["../packages/sw/src/index.ts"]
     }
   },
   "include": ["*/src", "*/ui", "*/test", "*/e2e", "*/workers", "shared"],

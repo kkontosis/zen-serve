@@ -95,6 +95,30 @@ describe.each(backends)('%s backend', (_, make) => {
     expect(await v.device()).toBeUndefined();
     await expect(v.signIn(await fresh())).rejects.toMatchObject({ code: 'not_found' });
   });
+
+  it('keeps the member identity, per name, and forgets it (sw.md §8)', async () => {
+    const raw = make();
+    const v = credentialVault(sealedStore(raw));
+    const other = credentialVault(sealedStore(raw), { name: 'other' });
+    const fp = w.admin.identity.fingerprint;
+    expect(await v.identity(fp)).toBeUndefined();
+    await v.saveIdentity(w.admin.identity);
+    // A new vault on the same store: another process, later.
+    const id = (await credentialVault(sealedStore(raw)).identity(fp))!;
+    expect(bytes.hex(id.fingerprint)).toBe(bytes.hex(fp));
+    expect(bytes.hex(id.publicIdentity)).toBe(bytes.hex(w.admin.identity.publicIdentity));
+    // It signs as the member: a device certificate that verifies against them.
+    const dev = zw.DeviceSecret.fromSeed(new Uint8Array(32).fill(0x42));
+    const cert = id.issueDeviceCert(dev.devicePublic, 1_700_000_000n);
+    expect(bytes.hex(zw.verifyDeviceCert(w.admin.identity.publicIdentity, cert).devicePublic)).toBe(
+      bytes.hex(dev.devicePublic),
+    );
+    dev.free();
+    id.free();
+    expect(await other.identity(fp)).toBeUndefined();
+    await v.forget();
+    expect(await v.identity(fp)).toBeUndefined();
+  });
 });
 
 describe('signing in (§9.3)', () => {
@@ -229,6 +253,24 @@ describe('refusals and tampering', () => {
     await raw.put(v.store, key, rec);
     expect(await v.device()).toBeUndefined();
     await expect(v.signIn(await fresh())).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it("another member's identity reads as absent, and so does a record that doesn't parse", async () => {
+    const sealed = sealedStore(memoryLocalStore());
+    const v = credentialVault(sealed);
+    await v.saveIdentity(w.admin.identity);
+    const bob = zw.SigningIdentity.fromSeed(new Uint8Array(32).fill(9));
+    expect(await v.identity(bob.fingerprint)).toBeUndefined();
+    bob.free();
+    const key = bytes.utf8('identity');
+    for (const bad of [
+      new Uint8Array([1, ...new Uint8Array(31)]),
+      new Uint8Array([2, ...new Uint8Array(32)]),
+      new Uint8Array([1, ...new Uint8Array(33)]),
+    ]) {
+      await sealed.put(v.store, key, bad);
+      expect(await v.identity(w.admin.identity.fingerprint)).toBeUndefined();
+    }
   });
 
   it('a record that opens but does not parse reads as absent', async () => {

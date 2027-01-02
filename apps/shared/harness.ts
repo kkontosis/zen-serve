@@ -4,12 +4,14 @@
 // (apps/dist, as its unencrypted_dir), claims it, creates fs 1 with a
 // passphrase slot, and adds members with only the grants the app asks for
 // (EXAMPLES.md "Grants"). Each member can sign in with a password (the
-// browser) or a device key file (Node workers).
+// browser) or a device key file (Node workers); so can the admin, as
+// `admin`. With `content`, the server also answers a content origin
+// (spec/sw.md §1) on `view.localhost`, serving packages/sw/content.
 //
 // This file imports the client by relative path to its sources, so it runs
 // unchanged under vitest and Playwright (which has no @zen aliases).
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,6 +78,14 @@ export interface WorldOptions {
   /** Server options (limits, …); `unencrypted_dir` is set here. */
   server?: ServerOptions;
   /**
+   * A content origin, `http://view.localhost:P` (spec/sw.md §1), serving a
+   * copy of packages/sw/content (built by scripts/build-sw.mjs). The app
+   * origin is then the server's one public origin.
+   */
+  content?: boolean;
+  /** Members (or `admin`) given a recovery key (auth.md §16): `World.recoveryCode`. */
+  recovery?: string[];
+  /**
    * Relayed services of fs 1 (spec/svc.md): `tcp` services on a free port,
    * or `tcp-auth`. A service id is the topic id of its path, which only an
    * unlocked fs can compute: the server is restarted with them once the fs
@@ -104,13 +114,17 @@ export interface World {
   url: string;
   /** The origin pages load from and sessions sign (`http://localhost:port`). */
   origin: string;
+  /** The content origin (`WorldOptions.content`), else undefined. */
+  content?: string;
   /** The fs passphrase (fs 1). */
   passphrase: string;
   users: WorldUser[];
   /** The admin's session (seed 1, full rights). */
   admin: Session;
-  /** A user by name. */
+  /** A user by name (`admin` too). */
   user(name: string): WorldUser;
+  /** The recovery code of a user named in `WorldOptions.recovery`. */
+  recoveryCode(name: string): string;
   /** The port of a `tcp` relayed service (`WorldOptions.services`). */
   servicePort(name: string): number;
   /** The id of a relayed service, hex (its `[[service]] id`). */
@@ -127,15 +141,39 @@ const PASSPHRASE = 'apps passphrase';
 export async function startWorld(o: WorldOptions = {}): Promise<World> {
   await initWasm();
   const names = o.users ?? ['alice', 'bob'];
+  const files = await mkdtemp(join(tmpdir(), 'zen-apps-'));
+  // A content origin needs the port before the server starts: its config
+  // names both origins.
+  const fixed = o.content ? await freePort() : undefined;
+  let content: string | undefined;
+  let contentToml = '';
+  if (fixed !== undefined) {
+    content = `http://view.localhost:${fixed}`;
+    const dir = join(files, 'content');
+    await cp(join(ROOT_DIR, 'packages/sw/content'), dir, { recursive: true });
+    contentToml = `\n[content]\norigins = ["${content}"]\ndir = "${dir}"\n`;
+  }
   const serverOpts: ServerOptions = {
     ...o.server,
-    top: { unencrypted_dir: DIST, ...o.server?.top },
+    ...(fixed !== undefined ? { port: fixed } : {}),
+    top: {
+      unencrypted_dir: DIST,
+      ...(fixed !== undefined ? { public_origins: [`http://localhost:${fixed}`] } : {}),
+      ...o.server?.top,
+    },
+    extra: `${o.server?.extra ?? ''}${contentToml}`,
   };
-  let server = await spawnServer(serverOpts);
+  let server: TestServer;
+  try {
+    server = await spawnServer(serverOpts);
+  } catch (e) {
+    await rm(files, { recursive: true, force: true });
+    throw e;
+  }
   const ports = new Map<string, number>();
   const ids = new Map<string, string>();
+  const codes = new Map<string, string>();
   const origin = `http://localhost:${server.port}`;
-  const files = await mkdtemp(join(tmpdir(), 'zen-apps-'));
   try {
     const client = await connect(server.url, { origin });
     const admin = testUser(1);
@@ -192,10 +230,32 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     }
     ufs.close();
     const users: WorldUser[] = [];
+    const recovery = new Set(o.recovery ?? []);
+    await session.setPassword('admin', 'admin password');
+    if (recovery.has('admin')) {
+      codes.set('admin', (await session.setupRecovery({ identity: admin.identity })).code);
+    }
+    const adminUser: WorldUser = {
+      name: 'admin',
+      password: 'admin password',
+      deviceFile: join(files, 'admin.json'),
+      fp: admin.fp,
+    };
+    await writeFile(
+      adminUser.deviceFile,
+      JSON.stringify({
+        identity_seed: hex(new Uint8Array(32).fill(1)),
+        device_seed: hex(new Uint8Array(32).fill(1 ^ 0x80)),
+        cert: hex(admin.cert),
+      }),
+    );
     for (const p of people) {
       const s = await client.signInDevice(p.t);
       const password = `${p.name} password`;
       await s.setPassword(p.name, password);
+      if (recovery.has(p.name)) {
+        codes.set(p.name, (await s.setupRecovery({ identity: p.t.identity })).code);
+      }
       const deviceFile = join(files, `${p.name}.json`);
       await writeFile(
         deviceFile,
@@ -211,13 +271,19 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       server,
       url: server.url,
       origin,
+      ...(content ? { content } : {}),
       passphrase: PASSPHRASE,
       users,
       admin: session,
       user(name) {
-        const u = users.find((x) => x.name === name);
+        const u = name === 'admin' ? adminUser : users.find((x) => x.name === name);
         if (!u) throw new Error(`no user ${name}`);
         return u;
+      },
+      recoveryCode(name) {
+        const c = codes.get(name);
+        if (c === undefined) throw new Error(`no recovery key for ${name}`);
+        return c;
       },
       servicePort(name) {
         const p = ports.get(name);

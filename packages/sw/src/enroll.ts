@@ -9,6 +9,7 @@ import {
   type LocalStore,
   newDevice,
   type Session,
+  SlotType,
   sealedStore,
   type UnlockedFs,
   ZenError,
@@ -222,7 +223,11 @@ export interface EnrollViewerOptions {
   identity: SigningIdentity;
   /** An admin's identity: with it, the device is added to the ACL (sw.md §8 step 6). */
   admin?: SigningIdentity;
-  /** The unlocked fs the mounts name (a device keyslot is added to each). */
+  /**
+   * The unlocked fs the mounts name. A device keyslot is added to each when
+   * the member is an admin or `admin` is given; otherwise `approveViewer`
+   * adds them (only admins write fs headers: sw.md §8).
+   */
   fs: readonly UnlockedFs[];
   /** The mounts to offer (sw.md §2; defaults filled in). */
   mounts: readonly Partial<Mount>[];
@@ -242,6 +247,8 @@ export interface Enrolled {
   fp: Uint8Array;
   /** Whether it was added to the ACL (an admin's identity was given). */
   inAcl: boolean;
+  /** Whether its keyslots were added (the member is an admin, or `admin` was given). */
+  slots: boolean;
 }
 
 /**
@@ -276,6 +283,7 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
     let kem: Uint8Array | undefined;
     let fp: Uint8Array | undefined;
     let inAcl = false;
+    let slots = false;
     const timer = setInterval(() => {
       if (popup.closed && state !== 'over') finish(failed('the enrollment page was closed'));
     }, o.pollMs ?? 500);
@@ -284,7 +292,7 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
       clearInterval(timer);
       win.removeEventListener('message', on);
       if (err) reject(err);
-      else resolve({ fp: fp!, inAcl });
+      else resolve({ fp: fp!, inAcl, slots });
     };
     const post = (m: EnrollMessage) => popup.postMessage(m, origin);
 
@@ -328,8 +336,14 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
       // Registered, so the server takes its FrodoKEM key (checked against the
       // certificate), and later admins find it there.
       await o.session.putDeviceKem(fp, kem);
-      for (const id of new Set(mounts.map((m) => m.fs))) {
-        await fsById.get(id)!.addDevice(pub, kem);
+      // Only admins write fs headers: a member leaves the slots to an
+      // admin's approveViewer.
+      const head = await o.session.acl.head();
+      if (o.admin || head.doc.admins.some((a) => bytes.equal(a, o.identity.fingerprint))) {
+        for (const id of new Set(mounts.map((m) => m.fs))) {
+          await fsById.get(id)!.addDevice(pub, kem);
+        }
+        slots = true;
       }
       if (o.admin) {
         const me = o.identity.fingerprint;
@@ -345,4 +359,79 @@ export function enrollViewer(o: EnrollViewerOptions): Promise<Enrolled> {
 
     win.addEventListener('message', on);
   });
+}
+
+// ---------------------------------------------------------------- approving
+
+/** Options of `approveViewer`. */
+export interface ApproveViewerOptions {
+  /** An admin's session. */
+  session: Session;
+  /** That admin's identity: it signs the ACL change. */
+  admin: SigningIdentity;
+  /** The member's user fingerprint. */
+  user: Uint8Array;
+  /** The viewer device's fingerprint (`Enrolled.fp`). */
+  fp: Uint8Array;
+  /** The fs to give the device a keyslot on (unlocked by the admin). */
+  fs: readonly UnlockedFs[];
+}
+
+/** What `approveViewer` changed. */
+export interface Approved {
+  /** Whether the certificate was added to the member's ACL entry (false: it was there). */
+  inAcl: boolean;
+  /** The ids of the fs that got a keyslot (the others had one). */
+  slots: number[];
+}
+
+/**
+ * Finish a member's viewer (sw.md §8 "Approving"): its registered
+ * certificate, verified against the member's identity in the verified ACL
+ * head, goes into their ACL entry, and each fs that has no slot for the
+ * device gets one. What is already there is left alone. `enroll_failed`
+ * when the device isn't registered, or its certificate isn't the member's.
+ */
+export async function approveViewer(o: ApproveViewerOptions): Promise<Approved> {
+  const head = await o.session.acl.head();
+  const member = head.doc.members.find((m) => bytes.equal(zw.fingerprint(m.identity), o.user));
+  if (!member) throw failed('the member is not in the ACL');
+  const reg = (await o.session.devices([o.fp])).find((d) => bytes.equal(d.device, o.fp));
+  if (!reg) throw failed("the device isn't registered");
+  // The server reports the registry unverified: the certificate must be the
+  // member's, and for this device.
+  let pub: Uint8Array;
+  try {
+    pub = zw.verifyDeviceCert(member.identity, reg.cert).devicePublic;
+  } catch {
+    throw failed("the device's certificate isn't the member's");
+  }
+  if (!bytes.equal(zw.fingerprint(pub), o.fp)) throw failed('the certificate names another device');
+  let inAcl = false;
+  const listed = (d: { members: typeof head.doc.members }) =>
+    d.members
+      .find((m) => bytes.equal(zw.fingerprint(m.identity), o.user))
+      ?.devices.some((c) => bytes.equal(c, reg.cert));
+  if (!listed(head.doc)) {
+    await o.session.acl.update(o.admin, (doc) => {
+      const m = doc.members.find((x) => bytes.equal(zw.fingerprint(x.identity), o.user));
+      if (!m) throw failed('the member is not in the ACL');
+      if (!m.devices.some((c) => bytes.equal(c, reg.cert))) m.devices.push(reg.cert);
+    });
+    inAcl = true;
+  }
+  const slots: number[] = [];
+  for (const u of o.fs) {
+    const has = u.header
+      .slots()
+      .some(
+        (s) =>
+          zw.slotInfo(s).slotType === SlotType.device &&
+          bytes.equal(zw.deviceSlotRecipient(s), o.fp),
+      );
+    if (has) continue;
+    await u.addDevice(pub);
+    slots.push(u.id);
+  }
+  return { inAcl, slots };
 }
